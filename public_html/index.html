@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Event Board</title>
+<meta name="robots" content="noindex, nofollow, noarchive">
+<title>Staff Portal</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,500..800&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@500;600&display=swap">
 <style>
 /* Layout: one working surface. Header with view switch (Events / Tasks / Calendar), a filter row,
@@ -51,7 +52,6 @@ button,input,select,textarea{font:inherit;color:inherit}
 
 .top{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
 .brand{font-family:var(--display);font-stretch:118%;font-weight:800;font-size:22px;letter-spacing:-.01em;margin:0;margin-right:auto;text-transform:uppercase}
-.brand small{display:block;font-family:var(--body);font-stretch:100%;font-weight:500;font-size:12px;color:var(--muted);text-transform:none;letter-spacing:0}
 .filters{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .filters .spacer{flex:1}
 .seg{display:inline-flex;flex-wrap:wrap;background:var(--sunk);border:1px solid var(--line);border-radius:8px;padding:2px}
@@ -227,7 +227,7 @@ body.auth .top .seg,body.auth #new-card,body.auth #filters,body.auth #notes{disp
 <body>
 <div class="wrap">
   <header class="top">
-    <h1 class="brand">Event Board<small>Events and crew tasks across Reelworks, Tracks, Lounge and Basement</small></h1>
+    <h1 class="brand">Staff Portal</h1>
     <div class="seg" role="group" aria-label="View">
       <button type="button" data-view="events" aria-pressed="true">Events</button>
       <button type="button" data-view="tasks" aria-pressed="false">Tasks</button>
@@ -999,7 +999,7 @@ function showAuth(kind){
   document.body.classList.add('auth');
   const setup=kind==='setup';
   $('#main').innerHTML=`<form class="authbox" id="auth-form" novalidate>
-    <h2>${setup?'Set up Event Board':'Sign in'}</h2>
+    <h2>${setup?'Set up':'Sign in'}</h2>
     <p class="hint">${setup?'Create the first admin account. You can add everyone else from Team once you are in.':'Use the email and password your admin gave you.'}</p>
     ${setup?'<label class="f">Your name<input id="a-name" type="text" autocomplete="name"></label>':''}
     <label class="f">Email<input id="a-email" type="email" autocomplete="username"></label>

@@ -9,6 +9,14 @@
 
 Options -Indexes
 
+# Keep this out of search engines/crawlers entirely. The <meta name="robots">
+# tag in index.html covers the HTML page itself; this header covers every
+# other response (the JSON API, file downloads) in case anything ever
+# crawls those directly.
+<IfModule mod_headers.c>
+    Header always set X-Robots-Tag "noindex, nofollow, noarchive"
+</IfModule>
+
 <IfModule mod_rewrite.c>
     RewriteEngine On
     RewriteBase /

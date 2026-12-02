@@ -479,6 +479,12 @@ function renderNotes(){
 function renderMain(){
   renderFilters();renderNotes();
   const main=$('#main');
+  // Re-rendering replaces .board wholesale (new element, scrollLeft=0 by
+  // default), so a change arriving via polling - even someone else's,
+  // anywhere on the board - would otherwise snap a scrolled-right view back
+  // to the first column. Same fix as renderDrawer() already applies to its
+  // own scroll position, just for the board's horizontal scroll instead.
+  const oldBoard=main.querySelector('.board');const sl=oldBoard?oldBoard.scrollLeft:0;
   if(view==='events'){
     const all=visibleShows();
     main.innerHTML=`<div class="board">`+STAGES.map(st=>{
@@ -512,6 +518,7 @@ function renderMain(){
       <div class="grid">${['SUN','MON','TUE','WED','THU','FRI','SAT'].map(d=>`<div class="dowh">${d}</div>`).join('')}${cells}</div>
       <div class="agenda">${agenda.map(x=>x.h).join('')||'<div class="note">Nothing dated this month.</div>'}</div>`;
   }
+  const newBoard=main.querySelector('.board');if(newBoard)newBoard.scrollLeft=sl;
 }
 
 /* ---------- drawer pieces ---------- */

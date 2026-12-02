@@ -171,6 +171,16 @@ textarea{resize:vertical;min-height:64px}
 .wait.mine .em{color:var(--me-ink)}
 .wait small{color:var(--muted);font-size:11.5px}
 .wait.done .wtxt{color:var(--muted);text-decoration:line-through}
+.comments{display:flex;flex-direction:column;gap:2px}
+.comment{padding:6px;border-radius:6px;border-bottom:1px solid var(--line)}
+.comment:last-child{border-bottom:0}
+.cmeta{display:flex;align-items:baseline;gap:8px}
+.cmeta b{font-size:13px}
+.cmeta small{color:var(--muted);font-size:11.5px}
+.cmeta .x{margin-left:auto}
+.ctext{margin:2px 0 0;overflow-wrap:anywhere;white-space:pre-wrap}
+.crow{display:flex;gap:8px;align-items:flex-end}
+.crow textarea{flex:1}
 .mention{position:relative}
 .sugg{position:absolute;left:0;right:0;top:calc(100% + 4px);background:var(--surface);border:1px solid var(--line);border-radius:8px;box-shadow:var(--shadow);padding:4px;z-index:5;display:flex;flex-direction:column;max-height:260px;overflow-y:auto}
 .sugg[hidden]{display:none}
@@ -326,6 +336,7 @@ function normalize(k,c){
   c.title=c.title||'';c.notes=c.notes||'';c.room=c.room||'';
   c.files=Array.isArray(c.files)?c.files:[];c.links=Array.isArray(c.links)?c.links:[];
   c.waiting=Array.isArray(c.waiting)?c.waiting.filter(w=>w&&w.email):[];
+  c.comments=Array.isArray(c.comments)?c.comments.filter(x=>x&&x.text):[];
   if(k==='task'){c.items=Array.isArray(c.items)?c.items:[];if(!TCOLS.some(x=>x.id===c.col))c.col='backlog';
     c.rank=typeof c.rank==='number'?c.rank:0;c.assignee=String(c.assignee||'').toLowerCase();c.due=c.due||'';c.created=c.created||0}
   else{c.sections=c.sections||{};SECTIONS.forEach(x=>{const s=c.sections[x.id]=c.sections[x.id]||{};s.notes=s.notes||'';s.items=Array.isArray(s.items)?s.items:[]})}
@@ -346,7 +357,14 @@ function save(k,id){if(!db)return;const kk=key(k,id);dirty.add(kk);clearTimeout(
 async function flush(k,id){
   const kk=key(k,id);if(writing[kk]){again[kk]=true;return}
   writing[kk]=true;const c=mapOf(k).get(id);
-  try{if(c){const body=JSON.parse(JSON.stringify(c));delete body.id;await db.doc((k==='task'?'tasks/':'shows/')+id).set(body)}}
+  try{if(c){const body=JSON.parse(JSON.stringify(c));delete body.id;await db.doc((k==='task'?'tasks/':'shows/')+id).set(body);
+    /* Mirrors the write into db's own store immediately, not just the shows/tasks map. Without this, a
+       just-created or just-edited card is only protected from the next poll's "seen" sweep (see sub()
+       below) by the `dirty` flag below, which clears the instant this save succeeds - if any *other*
+       card's change arrives on a poll before this one's own change round-trips back, the sweep sees
+       this id "missing" from db's accumulated state and deletes it from view, closing an open drawer
+       mid-edit. Keeping db's store in lockstep with every local write closes that gap entirely. */
+    db.apply(k==='task'?'tasks':'shows',id,body)}}
   catch(e){if(e&&e.status===401)return;toast(e&&e.status&&e.status!==500?e.message:'Could not save that change. Check your connection and try again.')}
   writing[kk]=false;if(again[kk]){again[kk]=false;flush(k,id)}else dirty.delete(kk);
 }
@@ -358,7 +376,7 @@ async function removeCard(k,id){
   const c=mapOf(k).get(id);if(!c)return;
   for(const o of c.links){const r=find(o);if(r){r.c.links=r.c.links.filter(x=>x!==id);save(r.k,o)}}
   mapOf(k).delete(id);const kk=key(k,id);clearTimeout(timers[kk]);dirty.delete(kk);
-  if(db){try{await db.doc((k==='task'?'tasks/':'shows/')+id).delete()}catch(e){toast('Could not delete that card.')}
+  if(db){try{await db.doc((k==='task'?'tasks/':'shows/')+id).delete();db.apply(k==='task'?'tasks':'shows',id,null)}catch(e){toast('Could not delete that card.')}
     if(assets)for(const f of c.files){try{await assets.delete(f.id)}catch(e){}}}
 }
 function addLink(a,b){const A=find(a),B=find(b);if(!A||!B||a===b)return;
@@ -497,6 +515,14 @@ function renderMain(){
 }
 
 /* ---------- drawer pieces ---------- */
+function commentBlock(c){
+  const list=c.comments;
+  const rows=list.map((x,i)=>`<div class="comment"><div class="cmeta"><b>${esc(x.name||x.author||'Someone')}</b><small>${new Date(x.at||Date.now()).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}</small>${myEmail&&x.author===myEmail?`<button type="button" class="x" data-act="del-comment" data-i="${i}" aria-label="Delete your comment">&times;</button>`:''}</div><p class="ctext">${esc(x.text)}</p></div>`).join('');
+  return `<div class="block"><div class="bhead"><strong>Comments</strong><span class="hint">${list.length}</span></div>
+    <div class="comments">${rows||'<p class="hint">No comments yet. Leave updates, call-outs or anything the team should know here.</p>'}</div>
+    <div class="crow"><textarea id="comment-in" rows="2" placeholder="Leave an update or call-out for the team" aria-label="Add a comment"></textarea><button type="button" class="btn small primary" data-act="add-comment">Post</button></div>
+    <p class="hint">Visible to everyone on the board. Ctrl/Cmd+Enter to post.</p></div>`;
+}
 function waitBlock(c){
   const w=c.waiting;
   return `<div class="block"><div class="bhead"><strong>Waiting on</strong><span class="hint">${openWaits(c).length} open</span></div>
@@ -552,7 +578,7 @@ function eventBody(s){
       <label class="f wide">Booking notes<textarea id="f-notes" data-f="notes" placeholder="Deal terms, ticketing, anything the team should know">${esc(s.notes)}</textarea></label>
     </div>
     ${o.length?`<div class="note${clash(s)?' bad':''}"><span><strong>${clash(s)?'Double-booked.':'Same room, same date:'}</strong> ${o.map(x=>esc(x.title||'Untitled event')+' ('+(x.stage==='hold'?HOLDS[x.hold]:esc(stageOf(x.stage).name))+')').join(', ')} ${clash(s)?'is also locked in for':'also has'} ${esc(s.room)} on this date.</span></div>`:''}
-    ${waitBlock(s)}${secs}${linkBlock(s)}${filesBlock(s)}${footBlock('event')}`;
+    ${waitBlock(s)}${secs}${linkBlock(s)}${filesBlock(s)}${commentBlock(s)}${footBlock('event')}`;
 }
 function taskBody(t){
   const col=tcol(t.col),list=colTasks(t.col),n=list.indexOf(t)+1;
@@ -577,7 +603,7 @@ function taskBody(t){
     <div class="block">${pri}</div>
     ${waitBlock(t)}
     <div class="block"><div class="bhead"><strong>Steps</strong><span class="hint">${t.items.filter(i=>i.d).length}/${t.items.length}</span></div>${checklist('__steps',t.items,'Add a step and press Enter')}</div>
-    ${linkBlock(t)}${filesBlock(t)}${footBlock('task')}`;
+    ${linkBlock(t)}${filesBlock(t)}${commentBlock(t)}${footBlock('task')}`;
 }
 function teamBody(){
   return `${accountBlock()}${loginsBlock()}
@@ -651,6 +677,12 @@ function addWait(){
   c.waiting.push({id:'w'+Date.now().toString(36),email:m[1].toLowerCase(),what:m[2]||'Needs your input',done:false,at:Date.now()});
   save(open.k,open.id);renderMain();renderDrawer();const n=$('#wait-in');if(n){n.value='';n.focus();updateSugg()}
 }
+function addComment(){
+  const inp=$('#comment-in'),c=cur();if(!inp||!c)return;
+  const v=inp.value.trim();if(!v)return;
+  c.comments.push({id:'cm'+Date.now().toString(36)+Math.random().toString(36).slice(2,5),author:myEmail||(me&&me.email)||'',name:(me&&me.name)||'',text:v,at:Date.now()});
+  save(open.k,open.id);renderDrawer();const n=$('#comment-in');if(n)n.focus()
+}
 function linkCandidates(q){
   const c=cur();if(!c)return [];const t=today();
   const all=[...[...shows.values()].map(x=>({k:'show',id:x.id,c:x,d:x.date||''})),...[...tasks.values()].map(x=>({k:'task',id:x.id,c:x,d:x.due||''}))].filter(r=>r.id!==open.id&&!c.links.includes(r.id));
@@ -696,6 +728,7 @@ document.addEventListener('keydown',e=>{
   if(t.id==='rename-in'){if(e.key==='Enter')commitRename();else if(e.key==='Escape'){menuFor=null;menuMode=null;renderMain()}return}
   if(t.id==='wait-in'){if(e.key==='Enter'){e.preventDefault();addWait()}else if(e.key==='Escape'){$('#wait-sugg').hidden=true;e.stopPropagation()}return}
   if(t.id==='link-in'){if(e.key==='Enter'){const r=linkCandidates(t.value)[0];if(r){addLink(open.id,r.id);renderMain();renderDrawer()}}else if(e.key==='Escape')$('#link-res').hidden=true;return}
+  if(t.id==='comment-in'&&e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();addComment();return}
   if(t.id&&t.id.startsWith('np-')&&e.key==='Enter'){addPerson();return}
   if(t.id&&t.id.startsWith('nu-')&&e.key==='Enter'){adminAct('user-add');return}
   if(t.id==='reset-pw'&&e.key==='Enter'){adminAct('reset-save',resetFor);return}
@@ -746,6 +779,8 @@ document.addEventListener('click',async e=>{
     const redraw=()=>{save(open.k,open.id);renderMain();renderDrawer()};
     if(a==='del-item'){listOf(c,act.dataset.sec).splice(+act.dataset.i,1);return redraw()}
     if(a==='del-wait'){c.waiting.splice(+act.dataset.i,1);return redraw()}
+    if(a==='add-comment')return addComment();
+    if(a==='del-comment'){const x=c.comments[+act.dataset.i];if(x&&x.author!==myEmail)return;c.comments.splice(+act.dataset.i,1);return redraw()}
     if(a==='pick-person'){const i=$('#wait-in');i.value='@'+act.dataset.email+' ';i.focus();$('#wait-sugg').hidden=true;return}
     if(a==='link-add'){addLink(open.id,act.dataset.go);renderMain();renderDrawer();const i=$('#link-in');if(i){i.value='';i.blur()}return}
     if(a==='unlink'){removeLink(open.id,act.dataset.go);renderMain();return renderDrawer()}

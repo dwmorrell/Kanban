@@ -181,6 +181,13 @@ textarea{resize:vertical;min-height:64px}
 .ctext{margin:2px 0 0;overflow-wrap:anywhere;white-space:pre-wrap}
 .crow{display:flex;gap:8px;align-items:flex-end}
 .crow textarea{flex:1}
+.roomset{display:flex;flex-wrap:wrap;gap:4px 14px}
+.roomchk{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:400;cursor:pointer}
+.roomchk input{width:16px;height:16px;flex:none;accent-color:var(--accent)}
+.ros{display:flex;flex-direction:column;gap:6px}
+.rosrow{display:flex;gap:8px;align-items:center}
+.rosrow .roslabel{width:42%;font-weight:600}
+.rosrow .rosvalue{flex:1}
 .mention{position:relative}
 .sugg{position:absolute;left:0;right:0;top:calc(100% + 4px);background:var(--surface);border:1px solid var(--line);border-radius:8px;box-shadow:var(--shadow);padding:4px;z-index:5;display:flex;flex-direction:column;max-height:260px;overflow-y:auto}
 .sugg[hidden]{display:none}
@@ -259,6 +266,8 @@ const FILE_TAGS=['General','Lighting','Audio','Staging','Deco','Rider','Fabricat
 const TYPES={pdf:'application/pdf',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp',txt:'text/plain',csv:'text/csv',md:'text/markdown',mp4:'video/mp4'};
 const ROOMS=[{id:'Reelworks',ab:'RW'},{id:'Tracks',ab:'TR'},{id:'Lounge',ab:'LG'},{id:'Basement',ab:'BS'}];
 const roomAb=r=>{const x=ROOMS.find(y=>y.id===r);return x?x.ab:'--'};
+const roomsAb=rs=>rs&&rs.length?rs.map(roomAb).join('/'):'--';
+const roomsLabel=rs=>rs&&rs.length?rs.join(', '):'Room not set';
 const FIRM=['confirmed','advancing','ready'];
 const HOLDS={1:'1st hold',2:'2nd hold',3:'3rd hold'};
 
@@ -332,14 +341,37 @@ function fmtDate(s){const d=parseDate(s);return d?d.toLocaleDateString('en-US',{
 function daysTo(s){const d=parseDate(s);if(!d)return null;const t=new Date(now.getFullYear(),now.getMonth(),now.getDate());return Math.round((d-t)/864e5)}
 function prog(s,id){const it=(s.sections&&s.sections[id]&&s.sections[id].items)||[];return {done:it.filter(i=>i.d).length,total:it.length}}
 function listOf(c,sec){return sec==='__steps'?c.items:c.sections[sec].items}
+function defaultRunOfShow(){return ['Load-in','Soundcheck','Doors','Support set time','Headliner set time','Curfew / End','Strike'].map(label=>({label,value:''}))}
+const SECURITY_TEXT_FIELDS=['ageGroup','outsideSecurity','entryRequirements','riderSecurity','parkingClosures','metalDetector','staffNames','emsCompany'];
+function defaultSecurity(){const o={};SECURITY_TEXT_FIELDS.forEach(k=>o[k]='');o.emsConfirmed=false;return o}
 function normalize(k,c){
-  c.title=c.title||'';c.notes=c.notes||'';c.room=c.room||'';
+  c.title=c.title||'';c.notes=c.notes||'';
   c.files=Array.isArray(c.files)?c.files:[];c.links=Array.isArray(c.links)?c.links:[];
   c.waiting=Array.isArray(c.waiting)?c.waiting.filter(w=>w&&w.email):[];
   c.comments=Array.isArray(c.comments)?c.comments.filter(x=>x&&x.text):[];
-  if(k==='task'){c.items=Array.isArray(c.items)?c.items:[];if(!TCOLS.some(x=>x.id===c.col))c.col='backlog';
+  if(k==='task'){c.room=c.room||'';c.items=Array.isArray(c.items)?c.items:[];if(!TCOLS.some(x=>x.id===c.col))c.col='backlog';
     c.rank=typeof c.rank==='number'?c.rank:0;c.assignee=String(c.assignee||'').toLowerCase();c.due=c.due||'';c.created=c.created||0}
-  else{c.sections=c.sections||{};SECTIONS.forEach(x=>{const s=c.sections[x.id]=c.sections[x.id]||{};s.notes=s.notes||'';s.items=Array.isArray(s.items)?s.items:[]})}
+  else{
+    // Multi-room support: a show can now use more than one room at once.
+    // Migrates the old single `room` string (still how tasks store it) onto
+    // a `rooms` array the first time an older card is loaded; once a card
+    // has a `rooms` array, that's authoritative even if it's empty (don't
+    // re-derive from a stale `room` a later save never cleared).
+    c.rooms=Array.isArray(c.rooms)?c.rooms.filter(r=>ROOMS.some(x=>x.id===r)):(c.room?[c.room]:[]);
+    delete c.room;
+    // Run of show: a fixed list of {label,value} lines, pre-populated with a
+    // standard set so there's something to just fill in rather than build
+    // from scratch. Only seeds the default set when truly absent (not an
+    // array at all) - an existing, even emptied-out, array is left alone so
+    // deliberately clearing it doesn't keep bringing the defaults back.
+    c.runOfShow=Array.isArray(c.runOfShow)?c.runOfShow.map(r=>({label:String((r&&r.label)||''),value:String((r&&r.value)||'')})):defaultRunOfShow();
+    // Security & EMS: fixed set of fields, filling in any missing keys
+    // (older cards, or a key added here later) without disturbing values
+    // already saved for the keys that do exist.
+    c.security=Object.assign(defaultSecurity(),c.security&&typeof c.security==='object'?c.security:{});
+    SECURITY_TEXT_FIELDS.forEach(k=>c.security[k]=String(c.security[k]||''));
+    c.security.emsConfirmed=!!c.security.emsConfirmed;
+    c.sections=c.sections||{};SECTIONS.forEach(x=>{const s=c.sections[x.id]=c.sections[x.id]||{};s.notes=s.notes||'';s.items=Array.isArray(s.items)?s.items:[]})}
   return c}
 const openWaits=c=>c.waiting.filter(w=>!w.done);
 const waitsMe=c=>!!myEmail&&openWaits(c).some(w=>w.email===myEmail);
@@ -397,9 +429,9 @@ function placeTask(t,col,index){
 }
 
 /* ---------- filters ---------- */
-function visibleShows(){return [...shows.values()].filter(s=>(roomFilter==='all'||s.room===roomFilter)&&(!waitMine||waitsMe(s)))}
+function visibleShows(){return [...shows.values()].filter(s=>(roomFilter==='all'||s.rooms.includes(roomFilter))&&(!waitMine||waitsMe(s)))}
 function visibleTasks(){return [...tasks.values()].filter(t=>(personFilter==='all'||t.assignee===personFilter)&&(!waitMine||waitsMe(t)))}
-function others(s){return s.date&&s.room?[...shows.values()].filter(o=>o.id!==s.id&&o.date===s.date&&o.room===s.room&&o.stage!=='settled'):[]}
+function others(s){return s.date&&s.rooms.length?[...shows.values()].filter(o=>o.id!==s.id&&o.date===s.date&&o.rooms.some(r=>s.rooms.includes(r))&&o.stage!=='settled'):[]}
 function clash(s){return FIRM.includes(s.stage)&&others(s).some(o=>FIRM.includes(o.stage))}
 const sortByDate=list=>list.sort((a,b)=>(a.date||'9999').localeCompare(b.date||'9999')||String(a.title).localeCompare(String(b.title)));
 
@@ -412,7 +444,7 @@ function eventCard(s,drag){
   const d=parseDate(s.date),n=daysTo(s.date);
   const dateb=d?`<div class="dateblock"><span class="dow">${d.toLocaleDateString('en-US',{weekday:'short'}).toUpperCase()}</span><span class="day">${d.getDate()}</span><span class="mon">${d.toLocaleDateString('en-US',{month:'short'}).toUpperCase()}</span></div>`
                :`<div class="dateblock tbd"><span class="day">TBD</span></div>`;
-  const meta=[s.room||'Room not set',s.doors?'Doors '+fmtTime(s.doors):'',s.stage==='hold'?HOLDS[s.hold]||'':''].filter(Boolean).join(' · ');
+  const meta=[roomsLabel(s.rooms),s.doors?'Doors '+fmtTime(s.doors):'',s.stage==='hold'?HOLDS[s.hold]||'':''].filter(Boolean).join(' · ');
   const meters=SECTIONS.map(x=>{const p=prog(s,x.id);const w=p.total?Math.round(p.done/p.total*100):0;
     return `<span class="m${p.total&&p.done===p.total?' full':''}" title="${esc(x.name)}: ${p.done} of ${p.total}">${x.abbr}<i><u style="width:${w}%"></u></i></span>`}).join('');
   let when='';if(n!==null&&s.stage!=='settled'){when=n<0?`${-n}d ago`:n===0?'Tonight':n===1?'Tomorrow':`In ${n} days`}
@@ -506,7 +538,7 @@ function renderMain(){
       if(i>=35&&d.getMonth()!==calM&&i%7===0)break;
       const b=byDate[k]||{e:[],t:[]};
       cells+=`<div class="day-cell${d.getMonth()!==calM?' out':''}${k===today?' today':''}"><button type="button" class="daynum" data-newdate="${k}" title="Add an event on this date">${d.getDate()}</button>${
-        sortByDate(b.e).map(s=>`<button type="button" class="chip" data-k="show" data-id="${esc(s.id)}" style="--c:${sc(s.stage)}" title="${esc(s.title)} · ${esc(s.room||'Room not set')} · ${esc(stageOf(s.stage).name)}"><span class="rm">${roomAb(s.room)}</span>${esc(s.title||'Untitled event')}</button>`).join('')}${
+        sortByDate(b.e).map(s=>`<button type="button" class="chip" data-k="show" data-id="${esc(s.id)}" style="--c:${sc(s.stage)}" title="${esc(s.title)} · ${esc(roomsLabel(s.rooms))} · ${esc(stageOf(s.stage).name)}"><span class="rm">${roomsAb(s.rooms)}</span>${esc(s.title||'Untitled event')}</button>`).join('')}${
         b.t.map(t=>`<button type="button" class="chip task" data-k="task" data-id="${esc(t.id)}" style="--c:${tcol(t.col).c}" title="Task due: ${esc(t.title)} · ${esc(t.assignee?personName(t.assignee):'Unassigned')}"><span class="rm">TASK</span>${esc(t.title||'Untitled task')}</button>`).join('')}</div>`}
     const inM=s=>{const d=parseDate(s);return d&&d.getFullYear()===calY&&d.getMonth()===calM};
     const agenda=[...evs.filter(s=>inM(s.date)).map(s=>({d:s.date,h:eventCard(s,false)})),...tks.filter(t=>inM(t.due)).map(t=>({d:t.due,h:taskCard(t,null,false)}))].sort((a,b)=>a.d.localeCompare(b.d));
@@ -522,6 +554,28 @@ function renderMain(){
 }
 
 /* ---------- drawer pieces ---------- */
+function rosBlock(s){
+  const rows=s.runOfShow;
+  return `<div class="block"><div class="bhead"><strong>Run of show</strong></div>
+    <div class="ros">${rows.map((r,i)=>`<div class="rosrow"><input type="text" class="roslabel" data-ros="${i}" data-rosf="label" value="${esc(r.label)}" placeholder="Label" aria-label="Line item label"><input type="text" class="rosvalue" data-ros="${i}" data-rosf="value" value="${esc(r.value)}" placeholder="Fill in" aria-label="${esc(r.label)||'Value'}"><button type="button" class="x" data-act="del-ros" data-i="${i}" aria-label="Remove ${esc(r.label)||'line'}">&times;</button></div>`).join('')}</div>
+    <div class="add"><input type="text" id="add-ros" placeholder="Add a line (e.g. Load-in) and press Enter" aria-label="Add a run of show line"></div></div>`;
+}
+function securityBlock(s){
+  const sec=s.security;
+  const f=(key,label,ph)=>`<label class="f wide">${label}<textarea data-sf="${key}" placeholder="${ph||''}" aria-label="${label}">${esc(sec[key])}</textarea></label>`;
+  return `<div class="block"><div class="bhead"><strong>Security &amp; EMS</strong></div>
+    <div class="fields">
+      <label class="f">Age group<select data-sf="ageGroup" aria-label="Age group"><option value="">Not set</option>${['All ages','18+','21+'].map(a=>`<option ${sec.ageGroup===a?'selected':''}>${a}</option>`).join('')}</select></label>
+      ${f('outsideSecurity','Outside security requests')}
+      ${f('entryRequirements','Venue entry requirements')}
+      ${f('riderSecurity','Rider security requests')}
+      ${f('parkingClosures','Street parking / bus closures')}
+      ${f('metalDetector','Metal detector requirements')}
+      ${f('staffNames','Security staff working this event','One name per line')}
+      <label class="f">EMS company<input type="text" data-sf="emsCompany" value="${esc(sec.emsCompany)}"></label>
+      <label class="f" style="display:flex;align-items:center;gap:8px;padding-top:22px"><input type="checkbox" data-sf="emsConfirmed" ${sec.emsConfirmed?'checked':''} style="width:18px;height:18px;flex:none"> EMS scheduling confirmed</label>
+    </div></div>`;
+}
 function commentBlock(c){
   const list=c.comments;
   const rows=list.map((x,i)=>`<div class="comment"><div class="cmeta"><b>${esc(x.name||x.author||'Someone')}</b><small>${new Date(x.at||Date.now()).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}</small>${myEmail&&x.author===myEmail?`<button type="button" class="x" data-act="del-comment" data-i="${i}" aria-label="Delete your comment">&times;</button>`:''}</div><p class="ctext">${esc(x.text)}</p></div>`).join('');
@@ -539,7 +593,7 @@ function waitBlock(c){
 }
 function linkSub(r){
   if(r.k==='task')return `${tcol(r.c.col).name} · ${r.c.assignee?personName(r.c.assignee):'Unassigned'}`;
-  return [r.c.date?parseDate(r.c.date).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}):'Date TBD',r.c.room,stageOf(r.c.stage).name].filter(Boolean).join(' · ');
+  return [r.c.date?parseDate(r.c.date).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}):'Date TBD',r.c.rooms.join(', '),stageOf(r.c.stage).name].filter(Boolean).join(' · ');
 }
 function linkBlock(c){
   const ls=liveLinks(c).map(find).sort((a,b)=>String(b.c.date||b.c.due||'').localeCompare(String(a.c.date||a.c.due||'')));
@@ -577,15 +631,16 @@ function eventBody(s){
   return `<input class="title-in" id="f-title" data-f="title" value="${esc(s.title)}" placeholder="Artist or event name" aria-label="Artist or event name">
     <div class="fields">
       <label class="f">Stage<select id="f-stage" data-f="stage">${STAGES.map(x=>`<option value="${x.id}" ${x.id===stageOf(s.stage).id?'selected':''}>${esc(x.name)}</option>`).join('')}</select></label>
-      <label class="f">Room<select id="f-room" data-f="room"><option value="">Not set</option>${ROOMS.map(r=>`<option ${r.id===s.room?'selected':''}>${r.id}</option>`).join('')}</select></label>
+      <div class="f wide"><span class="sublabel" style="margin-top:0">Rooms (pick any that apply)</span>
+        <div class="roomset">${ROOMS.map(r=>`<label class="roomchk"><input type="checkbox" data-room-pick="${r.id}" ${s.rooms.includes(r.id)?'checked':''}> ${r.id}</label>`).join('')}</div></div>
       ${s.stage==='hold'?`<label class="f">Hold rank<select id="f-hold" data-f="hold">${[1,2,3].map(n=>`<option value="${n}" ${+s.hold===n?'selected':''}>${HOLDS[n]}</option>`).join('')}</select></label>`:''}
       <label class="f">Event date<input type="date" id="f-date" data-f="date" value="${esc(s.date)}"></label>
       <label class="f">Doors<input type="time" id="f-doors" data-f="doors" value="${esc(s.doors)}"></label>
       <label class="f wide">Agent or contact<input type="text" id="f-contact" data-f="contact" value="${esc(s.contact)}" placeholder="Who we're dealing with"></label>
       <label class="f wide">Booking notes<textarea id="f-notes" data-f="notes" placeholder="Deal terms, ticketing, anything the team should know">${esc(s.notes)}</textarea></label>
     </div>
-    ${o.length?`<div class="note${clash(s)?' bad':''}"><span><strong>${clash(s)?'Double-booked.':'Same room, same date:'}</strong> ${o.map(x=>esc(x.title||'Untitled event')+' ('+(x.stage==='hold'?HOLDS[x.hold]:esc(stageOf(x.stage).name))+')').join(', ')} ${clash(s)?'is also locked in for':'also has'} ${esc(s.room)} on this date.</span></div>`:''}
-    ${waitBlock(s)}${secs}${linkBlock(s)}${filesBlock(s)}${commentBlock(s)}${footBlock('event')}`;
+    ${o.length?`<div class="note${clash(s)?' bad':''}"><span><strong>${clash(s)?'Double-booked.':'Same room, same date:'}</strong> ${o.map(x=>esc(x.title||'Untitled event')+' ('+(x.stage==='hold'?HOLDS[x.hold]:esc(stageOf(x.stage).name))+')').join(', ')} ${clash(s)?'is also locked in for':'also has'} ${esc(roomsLabel(s.rooms))} on this date.</span></div>`:''}
+    ${rosBlock(s)}${securityBlock(s)}${waitBlock(s)}${secs}${linkBlock(s)}${filesBlock(s)}${commentBlock(s)}${footBlock('event')}`;
 }
 function taskBody(t){
   const col=tcol(t.col),list=colTasks(t.col),n=list.indexOf(t)+1;
@@ -695,7 +750,7 @@ function linkCandidates(q){
   const all=[...[...shows.values()].map(x=>({k:'show',id:x.id,c:x,d:x.date||''})),...[...tasks.values()].map(x=>({k:'task',id:x.id,c:x,d:x.due||''}))].filter(r=>r.id!==open.id&&!c.links.includes(r.id));
   q=q.trim().toLowerCase();
   if(!q)return all.filter(r=>r.k==='show'&&r.d&&r.d<t).sort((a,b)=>b.d.localeCompare(a.d)).slice(0,6);
-  return all.filter(r=>[r.c.title,r.c.room,r.c.contact,r.k==='task'?personName(r.c.assignee):''].join(' ').toLowerCase().includes(q)).sort((a,b)=>b.d.localeCompare(a.d)).slice(0,8);
+  return all.filter(r=>[r.c.title,r.k==='task'?r.c.room:(r.c.rooms||[]).join(' '),r.c.contact,r.k==='task'?personName(r.c.assignee):''].join(' ').toLowerCase().includes(q)).sort((a,b)=>b.d.localeCompare(a.d)).slice(0,8);
 }
 const today=()=>iso(new Date());
 function updateLinkRes(){
@@ -710,7 +765,7 @@ function updateLinkRes(){
 function newCard(k,date){
   const id=(k==='task'?'t':'s')+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
   if(k==='task'){const t=normalize('task',{id,title:'',col:'todo',assignee:personFilter!=='all'?personFilter:'',due:date||'',room:'',created:Date.now()});tasks.set(id,t);placeTask(t,'todo',colTasks('todo',id).length)}
-  else{shows.set(id,normalize('show',{id,title:'',stage:STAGES[0].id,room:roomFilter==='all'?'':roomFilter,date:date||'',doors:'',hold:1,contact:'',notes:'',created:Date.now(),sections:blankSections()}));save('show',id)}
+  else{shows.set(id,normalize('show',{id,title:'',stage:STAGES[0].id,rooms:roomFilter==='all'?[]:[roomFilter],date:date||'',doors:'',hold:1,contact:'',notes:'',created:Date.now(),sections:blankSections()}));save('show',id)}
   renderMain();openCard(k,id,false);const t=$('#f-title');if(t)t.focus();
 }
 async function loadExamples(){
@@ -736,6 +791,7 @@ document.addEventListener('keydown',e=>{
   if(t.id==='wait-in'){if(e.key==='Enter'){e.preventDefault();addWait()}else if(e.key==='Escape'){$('#wait-sugg').hidden=true;e.stopPropagation()}return}
   if(t.id==='link-in'){if(e.key==='Enter'){const r=linkCandidates(t.value)[0];if(r){addLink(open.id,r.id);renderMain();renderDrawer()}}else if(e.key==='Escape')$('#link-res').hidden=true;return}
   if(t.id==='comment-in'&&e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();addComment();return}
+  if(t.id==='add-ros'&&e.key==='Enter'){e.preventDefault();const c=cur(),v=t.value.trim();if(c&&v){c.runOfShow.push({label:v,value:''});save(open.k,open.id);renderDrawer();const a=$('#add-ros');if(a)a.focus()}return}
   if(t.id&&t.id.startsWith('np-')&&e.key==='Enter'){addPerson();return}
   if(t.id&&t.id.startsWith('nu-')&&e.key==='Enter'){adminAct('user-add');return}
   if(t.id==='reset-pw'&&e.key==='Enter'){adminAct('reset-save',resetFor);return}
@@ -785,6 +841,7 @@ document.addEventListener('click',async e=>{
   if(c){
     const redraw=()=>{save(open.k,open.id);renderMain();renderDrawer()};
     if(a==='del-item'){listOf(c,act.dataset.sec).splice(+act.dataset.i,1);return redraw()}
+    if(a==='del-ros'){c.runOfShow.splice(+act.dataset.i,1);return redraw()}
     if(a==='del-wait'){c.waiting.splice(+act.dataset.i,1);return redraw()}
     if(a==='add-comment')return addComment();
     if(a==='del-comment'){const x=c.comments[+act.dataset.i];if(x&&x.author!==myEmail)return;c.comments.splice(+act.dataset.i,1);return redraw()}
@@ -821,6 +878,8 @@ $('#overlay').addEventListener('input',e=>{
   if(t.dataset.f){const f=t.dataset.f;if(f==='col'){if(c.col==='done'&&t.value!=='done')c.doneAt=0;placeTask(c,t.value,t.value==='backlog'?0:colTasks(t.value,c.id).length)}else c[f]=f==='hold'?+t.value:t.value}
   else if(t.dataset.k==='notes')c.sections[t.dataset.sec].notes=t.value;
   else if(t.dataset.i!==undefined&&t.dataset.sec)listOf(c,t.dataset.sec)[+t.dataset.i].t=t.value;
+  else if(t.dataset.ros!==undefined)c.runOfShow[+t.dataset.ros][t.dataset.rosf]=t.value;
+  else if(t.dataset.sf!==undefined)c.security[t.dataset.sf]=t.value;
   else return;
   save(open.k,open.id);renderMain();
   if(t.tagName==='SELECT'||t.type==='date')renderDrawer();
@@ -831,6 +890,8 @@ $('#overlay').addEventListener('change',async e=>{
   const c=cur();if(!c)return;
   if(t.dataset.waitDone!==undefined){c.waiting[+t.dataset.waitDone].done=t.checked;save(open.k,open.id);renderMain();renderDrawer();return}
   if(t.type==='checkbox'&&t.dataset.sec){listOf(c,t.dataset.sec)[+t.dataset.i].d=t.checked;save(open.k,open.id);renderMain();renderDrawer();return}
+  if(t.type==='checkbox'&&t.dataset.roomPick!==undefined){const r=t.dataset.roomPick;if(t.checked){if(!c.rooms.includes(r))c.rooms.push(r)}else c.rooms=c.rooms.filter(x=>x!==r);save(open.k,open.id);renderMain();renderDrawer();return}
+  if(t.type==='checkbox'&&t.dataset.sf!==undefined){c.security[t.dataset.sf]=t.checked;save(open.k,open.id);return}
   if(t.id==='up-file'&&assets){
     const k=open.k,id=open.id,tag=$('#up-tag').value,list=[...t.files];t.value='';
     for(const f of list){

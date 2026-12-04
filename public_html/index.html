@@ -1007,7 +1007,11 @@ document.addEventListener('drop',e=>{if(!drag)return;
 /* ---------- server connection ---------- */
 const API={async req(method,url,body,headers){
   const isBlob=typeof Blob!=='undefined'&&body instanceof Blob;
-  const hd=Object.assign({'x-requested-with':'eventboard'},body!==undefined&&!isBlob?{'content-type':'application/json'}:{},headers||{});
+  // ModSecurity (the host's WAF) rejects some fetch() calls with a 406 when
+  // Accept is missing or left at fetch's own default of '*/*' - notably hit
+  // on PDF uploads. A browser-style Accept value, present on every request,
+  // works around that at the WAF layer before it ever reaches api.php.
+  const hd=Object.assign({'x-requested-with':'eventboard','accept':'text/html,application/xhtml+xml,application/xml;q=0.9,application/json,*/*;q=0.8'},body!==undefined&&!isBlob?{'content-type':'application/json'}:{},headers||{});
   let r;
   try{r=await fetch(url,{method,headers:hd,credentials:'same-origin',body:body===undefined?undefined:isBlob?body:JSON.stringify(body)})}
   catch(e){throw Object.assign(new Error("Can't reach the board server."),{status:0,code:'unavailable'})}

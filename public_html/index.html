@@ -262,7 +262,7 @@ const SECTIONS=[
   {id:'staging',name:'Staging',abbr:'STG',items:['Stage plot received','Risers and backline arranged','Load-in time confirmed','Power requirements met']},
   {id:'deco',name:'Deco',abbr:'DECO',items:['Look agreed with promoter','Materials sourced','Install scheduled','Strike plan set']},
   {id:'rider',name:'Rider verification',abbr:'RDR',items:['Rider received','Hospitality reviewed','Tech rider checked against house specs','Conflicts sent to agent','Signed off by both sides']}];
-const FILE_TAGS=['General','Lighting','Audio','Staging','Deco','Rider','Fabrication'];
+const FILE_TAGS=['General','Lighting','Audio','Staging','Deco','Rider','Fabrication','Floorplan'];
 const TYPES={pdf:'application/pdf',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp',txt:'text/plain',csv:'text/csv',md:'text/markdown',mp4:'video/mp4'};
 const ROOMS=[{id:'Reelworks',ab:'RW'},{id:'Tracks',ab:'TR'},{id:'Lounge',ab:'LG'},{id:'Basement',ab:'BS'}];
 const roomAb=r=>{const x=ROOMS.find(y=>y.id===r);return x?x.ab:'--'};
@@ -342,8 +342,11 @@ function daysTo(s){const d=parseDate(s);if(!d)return null;const t=new Date(now.g
 function prog(s,id){const it=(s.sections&&s.sections[id]&&s.sections[id].items)||[];return {done:it.filter(i=>i.d).length,total:it.length}}
 function listOf(c,sec){return sec==='__steps'?c.items:c.sections[sec].items}
 function defaultRunOfShow(){return ['Load-in','Soundcheck','Doors','Support set time','Headliner set time','Curfew / End','Strike'].map(label=>({label,value:''}))}
-const SECURITY_TEXT_FIELDS=['ageGroup','outsideSecurity','entryRequirements','riderSecurity','parkingClosures','metalDetector','staffNames','emsCompany'];
+const SECURITY_TEXT_FIELDS=['outsideSecurity','entryRequirements','riderSecurity','parkingClosures','metalDetector','staffNames','emsCompany'];
 function defaultSecurity(){const o={};SECURITY_TEXT_FIELDS.forEach(k=>o[k]='');o.emsConfirmed=false;return o}
+const LEAD_ROLES=[{id:'ld',label:'LD'},{id:'soundEngineer',label:'Sound engineer'},{id:'tourManager',label:'Tour manager'},{id:'stageManager',label:'Stage manager'},{id:'productionManager',label:'Production manager'}];
+function defaultLeads(){const o={};LEAD_ROLES.forEach(r=>o[r.id]='');return o}
+const AGE_GROUPS=['All ages','18+','21+'];
 function normalize(k,c){
   c.title=c.title||'';c.notes=c.notes||'';
   c.files=Array.isArray(c.files)?c.files:[];c.links=Array.isArray(c.links)?c.links:[];
@@ -365,13 +368,23 @@ function normalize(k,c){
     // array at all) - an existing, even emptied-out, array is left alone so
     // deliberately clearing it doesn't keep bringing the defaults back.
     c.runOfShow=Array.isArray(c.runOfShow)?c.runOfShow.map(r=>({label:String((r&&r.label)||''),value:String((r&&r.value)||'')})):defaultRunOfShow();
+    // Ages allowed used to live inside the security block; read before
+    // security gets reassigned below so an older card's value still migrates.
+    c.ageGroup=c.ageGroup||(c.security&&c.security.ageGroup)||'';
     // Security & EMS: fixed set of fields, filling in any missing keys
     // (older cards, or a key added here later) without disturbing values
     // already saved for the keys that do exist.
     c.security=Object.assign(defaultSecurity(),c.security&&typeof c.security==='object'?c.security:{});
     SECURITY_TEXT_FIELDS.forEach(k=>c.security[k]=String(c.security[k]||''));
+    delete c.security.ageGroup;
     c.security.emsConfirmed=!!c.security.emsConfirmed;
-    c.sections=c.sections||{};SECTIONS.forEach(x=>{const s=c.sections[x.id]=c.sections[x.id]||{};s.notes=s.notes||'';s.items=Array.isArray(s.items)?s.items:[]})}
+    // Crew leads (main module), shared artist fields, and the shared vendors list.
+    c.leads=Object.assign(defaultLeads(),c.leads&&typeof c.leads==='object'?c.leads:{});
+    LEAD_ROLES.forEach(r=>c.leads[r.id]=String(c.leads[r.id]||''));
+    c.headliner=c.headliner||'';c.openers=c.openers||'';
+    c.vendors=Array.isArray(c.vendors)?c.vendors.map(v=>({name:String((v&&v.name)||''),providing:String((v&&v.providing)||''),contact:String((v&&v.contact)||'')})):[];
+    c.sections=c.sections||{};SECTIONS.forEach(x=>{const s=c.sections[x.id]=c.sections[x.id]||{};s.notes=s.notes||'';s.items=Array.isArray(s.items)?s.items:[];
+      if(x.id!=='rider'){s.lead=s.lead||'';s.support=s.support||'';s.rental=s.rental||'';s.riderDetails=s.riderDetails||'';s.contacts=s.contacts||''}})}
   return c}
 const openWaits=c=>c.waiting.filter(w=>!w.done);
 const waitsMe=c=>!!myEmail&&openWaits(c).some(w=>w.email===myEmail);
@@ -554,18 +567,29 @@ function renderMain(){
 }
 
 /* ---------- drawer pieces ---------- */
+// Wraps a block's body in the same collapsible <details>/<summary> markup
+// already used for the Lighting/Audio/Staging/Deco/Rider checklists, so
+// every major section of a card - which keeps growing - can be hidden by
+// whoever doesn't need it right now. openSecs (shared, id-keyed) remembers
+// open/closed state across re-renders exactly like it already does for
+// those checklists; the toggle listener near the bottom of the file is
+// already generic over any data-secid, so no new wiring is needed there.
+function collapsible(id,title,count,bodyHtml){
+  return `<details class="sec" data-secid="${id}" ${openSecs.has(id)?'open':''}>
+    <summary><strong>${title}</strong>${count!=null?`<span class="count">${esc(String(count))}</span>`:''}</summary>
+    <div class="secbody">${bodyHtml}</div></details>`;
+}
 function rosBlock(s){
   const rows=s.runOfShow;
-  return `<div class="block"><div class="bhead"><strong>Run of show</strong></div>
+  return collapsible('ros','Run of show',null,`
     <div class="ros">${rows.map((r,i)=>`<div class="rosrow"><input type="text" class="roslabel" data-ros="${i}" data-rosf="label" value="${esc(r.label)}" placeholder="Label" aria-label="Line item label"><input type="text" class="rosvalue" data-ros="${i}" data-rosf="value" value="${esc(r.value)}" placeholder="Fill in" aria-label="${esc(r.label)||'Value'}"><button type="button" class="x" data-act="del-ros" data-i="${i}" aria-label="Remove ${esc(r.label)||'line'}">&times;</button></div>`).join('')}</div>
-    <div class="add"><input type="text" id="add-ros" placeholder="Add a line (e.g. Load-in) and press Enter" aria-label="Add a run of show line"></div></div>`;
+    <div class="add"><input type="text" id="add-ros" placeholder="Add a line (e.g. Load-in) and press Enter" aria-label="Add a run of show line"></div>`);
 }
 function securityBlock(s){
   const sec=s.security;
   const f=(key,label,ph)=>`<label class="f wide">${label}<textarea data-sf="${key}" placeholder="${ph||''}" aria-label="${label}">${esc(sec[key])}</textarea></label>`;
-  return `<div class="block"><div class="bhead"><strong>Security &amp; EMS</strong></div>
+  return collapsible('security','Security &amp; EMS',null,`
     <div class="fields">
-      <label class="f">Age group<select data-sf="ageGroup" aria-label="Age group"><option value="">Not set</option>${['All ages','18+','21+'].map(a=>`<option ${sec.ageGroup===a?'selected':''}>${a}</option>`).join('')}</select></label>
       ${f('outsideSecurity','Outside security requests')}
       ${f('entryRequirements','Venue entry requirements')}
       ${f('riderSecurity','Rider security requests')}
@@ -574,22 +598,22 @@ function securityBlock(s){
       ${f('staffNames','Security staff working this event','One name per line')}
       <label class="f">EMS company<input type="text" data-sf="emsCompany" value="${esc(sec.emsCompany)}"></label>
       <label class="f" style="display:flex;align-items:center;gap:8px;padding-top:22px"><input type="checkbox" data-sf="emsConfirmed" ${sec.emsConfirmed?'checked':''} style="width:18px;height:18px;flex:none"> EMS scheduling confirmed</label>
-    </div></div>`;
+    </div>`);
 }
 function commentBlock(c){
   const list=c.comments;
   const rows=list.map((x,i)=>`<div class="comment"><div class="cmeta"><b>${esc(x.name||x.author||'Someone')}</b><small>${new Date(x.at||Date.now()).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}</small>${myEmail&&x.author===myEmail?`<button type="button" class="x" data-act="del-comment" data-i="${i}" aria-label="Delete your comment">&times;</button>`:''}</div><p class="ctext">${esc(x.text)}</p></div>`).join('');
-  return `<div class="block"><div class="bhead"><strong>Comments</strong><span class="hint">${list.length}</span></div>
+  return collapsible('comments','Comments',list.length,`
     <div class="comments">${rows||'<p class="hint">No comments yet. Leave updates, call-outs or anything the team should know here.</p>'}</div>
     <div class="crow"><textarea id="comment-in" rows="2" placeholder="Leave an update or call-out for the team" aria-label="Add a comment"></textarea><button type="button" class="btn small primary" data-act="add-comment">Post</button></div>
-    <p class="hint">Visible to everyone on the board. Ctrl/Cmd+Enter to post.</p></div>`;
+    <p class="hint">Visible to everyone on the board. Ctrl/Cmd+Enter to post.</p>`);
 }
 function waitBlock(c){
   const w=c.waiting;
-  return `<div class="block"><div class="bhead"><strong>Waiting on</strong><span class="hint">${openWaits(c).length} open</span></div>
+  return collapsible('waiting','Waiting on',openWaits(c).length,`
     ${w.map((x,i)=>{const nm=personName(x.email);return `<div class="wait${x.done?' done':''}${!x.done&&myEmail&&x.email===myEmail?' mine':''}"><input type="checkbox" id="w-${i}" data-wait-done="${i}" ${x.done?'checked':''} aria-label="Mark as answered"><div class="wtxt"><span><span class="em">@${esc(x.email)}</span> ${esc(x.what)}</span><small>${nm!==x.email?esc(nm)+' · ':''}added ${new Date(x.at||Date.now()).toLocaleDateString('en-US',{month:'short',day:'numeric'})}${x.done?' · answered':''}</small></div><button type="button" class="x" data-act="del-wait" data-i="${i}" aria-label="Remove">&times;</button></div>`}).join('')}
     <div class="mention"><input type="text" id="wait-in" autocomplete="off" placeholder="@name@yourvenue.com what you need from them" aria-label="Who you are waiting on, and what for"><div class="sugg" id="wait-sugg" hidden></div></div>
-    <p class="hint">Type @ and pick someone, then what you need. They see it under "Waiting on me"${mailOn?' and get an email':''}. Tick it when they've answered.</p></div>`;
+    <p class="hint">Type @ and pick someone, then what you need. They see it under "Waiting on me"${mailOn?' and get an email':''}. Tick it when they've answered.</p>`);
 }
 function linkSub(r){
   if(r.k==='task')return `${tcol(r.c.col).name} · ${r.c.assignee?personName(r.c.assignee):'Unassigned'}`;
@@ -597,20 +621,36 @@ function linkSub(r){
 }
 function linkBlock(c){
   const ls=liveLinks(c).map(find).sort((a,b)=>String(b.c.date||b.c.due||'').localeCompare(String(a.c.date||a.c.due||'')));
-  return `<div class="block"><div class="bhead"><strong>Linked cards</strong><span class="hint">${ls.length}</span></div>
+  return collapsible('links','Linked cards',ls.length,`
     ${ls.map(r=>`<div class="lrow"><button type="button" class="lnk" data-act="go" data-go="${esc(r.id)}" style="--c:${r.k==='task'?tcol(r.c.col).c:sc(r.c.stage)}"><span class="tag">${r.k==='task'?'Task':'Event'}</span><span class="lt">${esc(r.c.title||'Untitled')}</span><small>${esc(linkSub(r))}</small></button><button type="button" class="x" data-act="unlink" data-go="${esc(r.id)}" aria-label="Unlink ${esc(r.c.title)}">&times;</button></div>`).join('')}
     <div class="mention"><input type="text" id="link-in" autocomplete="off" placeholder="Search past events and tasks to link" aria-label="Search cards to link"><div class="sugg" id="link-res" hidden></div></div>
-    <p class="hint">Link last year's version of an event, or the build task behind it, so its notes and files are one click away.</p></div>`;
+    <p class="hint">Link last year's version of an event, or the build task behind it, so its notes and files are one click away.</p>`);
+}
+function fileRow(f,i){
+  const isImg=/^image\//.test(f.type||'');const ext=(f.name||'').split('.').pop().slice(0,4).toUpperCase();
+  return `<div class="file">${isImg?`<img src="/_blob/${esc(f.id)}" alt="">`:`<span class="ico">${esc(ext)}</span>`}<a href="/_blob/${esc(f.id)}" target="_blank" rel="noopener">${esc(f.name)}</a><span class="tag">${esc(f.tag||'General')}</span><small>${Math.max(1,Math.round((f.size||0)/1024))} KB</small><button type="button" class="x" data-act="del-file" data-i="${i}" aria-label="Remove ${esc(f.name)}">&times;</button></div>`;
 }
 function filesBlock(c){
-  const files=c.files.map((f,i)=>{const isImg=/^image\//.test(f.type||'');const ext=(f.name||'').split('.').pop().slice(0,4).toUpperCase();
-    return `<div class="file">${isImg?`<img src="/_blob/${esc(f.id)}" alt="">`:`<span class="ico">${esc(ext)}</span>`}<a href="/_blob/${esc(f.id)}" target="_blank" rel="noopener">${esc(f.name)}</a><span class="tag">${esc(f.tag||'General')}</span><small>${Math.max(1,Math.round((f.size||0)/1024))} KB</small><button type="button" class="x" data-act="del-file" data-i="${i}" aria-label="Remove ${esc(f.name)}">&times;</button></div>`}).join('');
+  const files=c.files.map((f,i)=>fileRow(f,i)).join('');
   const canUp=!!(assets&&db);
-  return `<div class="block"><strong>Files</strong>
+  return collapsible('files','Files',c.files.length,`
     <div class="files">${files||'<p class="hint">No files yet. Add riders, stage plots, drawings, input lists or screenshots.</p>'}</div>
     ${canUp?`<div class="uprow"><label for="up-tag" class="hint">File is for</label><select id="up-tag">${FILE_TAGS.map(t=>`<option ${open.k==='task'&&t==='Fabrication'?'selected':''}>${t}</option>`).join('')}</select><button type="button" class="btn small" data-act="pick">Upload files</button><input type="file" id="up-file" multiple hidden accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,.txt,.csv,.md,.mp4"></div><p class="hint">PDFs, images, text and MP4, up to 20 MB each. Save Word files as PDF first.</p>`
-          :`<p class="hint">Uploads are not available right now.</p>`}
-  </div>`;
+          :`<p class="hint">Uploads are not available right now.</p>`}`);
+}
+function floorplanBlock(c){
+  const rows=c.files.map((f,i)=>({f,i})).filter(x=>(x.f.tag||'General')==='Floorplan');
+  const canUp=!!(assets&&db);
+  return collapsible('floorplan','Floorplan',rows.length,`
+    <div class="files">${rows.map(x=>fileRow(x.f,x.i)).join('')||'<p class="hint">No floorplan uploaded yet.</p>'}</div>
+    ${canUp?`<button type="button" class="btn small" data-act="pick-floorplan">Upload floorplan</button><input type="file" id="up-floorplan" multiple hidden accept=".pdf,.png,.jpg,.jpeg,.gif,.webp">`
+          :`<p class="hint">Uploads are not available right now.</p>`}`);
+}
+function vendorsBlock(c){
+  const rows=c.vendors;
+  return collapsible('vendors','Vendors',rows.length,`
+    <div class="ros">${rows.map((v,i)=>`<div class="rosrow"><input type="text" class="roslabel" data-vendor="${i}" data-vf="name" value="${esc(v.name)}" placeholder="Vendor name" aria-label="Vendor name"><input type="text" class="rosvalue" data-vendor="${i}" data-vf="providing" value="${esc(v.providing)}" placeholder="Providing" aria-label="What they're providing"><input type="text" class="rosvalue" data-vendor="${i}" data-vf="contact" value="${esc(v.contact)}" placeholder="Contact" aria-label="Contact"><button type="button" class="x" data-act="del-vendor" data-i="${i}" aria-label="Remove ${esc(v.name)||'vendor'}">&times;</button></div>`).join('')}</div>
+    <div class="add"><input type="text" id="add-vendor" placeholder="Add a vendor name and press Enter" aria-label="Add a vendor"></div>`);
 }
 function footBlock(word){
   return `<div class="dfoot">${confirmDel?`<span>Delete this ${word} and its files for good?</span><span><button type="button" class="btn small danger" data-act="del-yes">Delete ${word}</button> <button type="button" class="btn small" data-act="del-no">Keep it</button></span>`
@@ -620,13 +660,31 @@ function checklist(sec,items,label){
   return `${items.map((it,i)=>`<div class="item${it.d?' done':''}"><input type="checkbox" id="c-${sec}-${i}" data-sec="${sec}" data-i="${i}" ${it.d?'checked':''} aria-label="Done: ${esc(it.t)}"><input type="text" id="t-${sec}-${i}" data-sec="${sec}" data-i="${i}" value="${esc(it.t)}" aria-label="Checklist item"><button type="button" class="x" data-act="del-item" data-sec="${sec}" data-i="${i}" aria-label="Remove item">&times;</button></div>`).join('')}
     <div class="add"><input type="text" id="add-${sec}" data-add="${sec}" placeholder="${label}" aria-label="${label}"></div>`;
 }
+// Extra fields for a non-rider department section (lead/support techs,
+// rental requirements, tech rider details, contacts), rendered below that
+// department's existing checklist+notes inside its own collapsible <details>.
+function deptExtra(s,x){
+  if(x.id==='rider')return '';
+  const sec=s.sections[x.id],ppl=people();
+  const withExtra=email=>email&&!ppl.some(p=>p.email===email)?[...ppl,{email,name:email}]:ppl;
+  const roleSel=(role,label)=>`<label class="f">${label}<select data-dept="${x.id}" data-deptf="${role}" aria-label="${x.name} ${label}"><option value="">Unassigned</option>${withExtra(sec[role]).map(p=>`<option value="${esc(p.email)}" ${p.email===sec[role]?'selected':''}>${esc(p.name||p.email)}</option>`).join('')}</select></label>`;
+  return `<div class="fields" style="margin-top:4px">
+      ${roleSel('lead','Lead tech')}${roleSel('support','Support tech')}
+      <label class="f wide">Rental requirements<textarea data-dept="${x.id}" data-deptf="rental" aria-label="${x.name} rental requirements">${esc(sec.rental)}</textarea></label>
+      <label class="f wide">Tech rider details<textarea data-dept="${x.id}" data-deptf="riderDetails" aria-label="${x.name} tech rider details">${esc(sec.riderDetails)}</textarea></label>
+      <label class="f wide">Contacts<textarea data-dept="${x.id}" data-deptf="contacts" aria-label="${x.name} contacts">${esc(sec.contacts)}</textarea></label>
+    </div>`;
+}
 function eventBody(s){
+  const ppl=people();
+  const withExtra=email=>email&&!ppl.some(p=>p.email===email)?[...ppl,{email,name:email}]:ppl;
+  const leadSel=(role,label)=>`<label class="f">${label}<select data-lead="${role}" aria-label="${label}"><option value="">Unassigned</option>${withExtra(s.leads[role]).map(p=>`<option value="${esc(p.email)}" ${p.email===s.leads[role]?'selected':''}>${esc(p.name||p.email)}</option>`).join('')}</select></label>`;
   const secs=SECTIONS.map(x=>{const c=s.sections[x.id],p=prog(s,x.id);
     return `<details class="sec${p.total&&p.done===p.total?' full':''}" data-secid="${x.id}" ${openSecs.has(x.id)?'open':''}>
       <summary><span class="abbr">${x.abbr}</span><strong>${x.name}</strong><span class="count">${p.done}/${p.total}</span></summary>
       <div class="secbody">${checklist(x.id,c.items,'Add a requirement and press Enter')}
         <div class="sublabel">${x.id==='rider'?'Rider notes and conflicts':x.name+' requirements and notes'}</div>
-        <textarea id="n-${x.id}" data-sec="${x.id}" data-k="notes" aria-label="${esc(x.name)} notes">${esc(c.notes)}</textarea></div></details>`}).join('');
+        <textarea id="n-${x.id}" data-sec="${x.id}" data-k="notes" aria-label="${esc(x.name)} notes">${esc(c.notes)}</textarea>${deptExtra(s,x)}</div></details>`}).join('');
   const o=others(s);
   return `<input class="title-in" id="f-title" data-f="title" value="${esc(s.title)}" placeholder="Artist or event name" aria-label="Artist or event name">
     <div class="fields">
@@ -636,11 +694,15 @@ function eventBody(s){
       ${s.stage==='hold'?`<label class="f">Hold rank<select id="f-hold" data-f="hold">${[1,2,3].map(n=>`<option value="${n}" ${+s.hold===n?'selected':''}>${HOLDS[n]}</option>`).join('')}</select></label>`:''}
       <label class="f">Event date<input type="date" id="f-date" data-f="date" value="${esc(s.date)}"></label>
       <label class="f">Doors<input type="time" id="f-doors" data-f="doors" value="${esc(s.doors)}"></label>
+      <label class="f">Ages allowed<select data-f="ageGroup" aria-label="Ages allowed"><option value="">Not set</option>${AGE_GROUPS.map(a=>`<option ${s.ageGroup===a?'selected':''}>${a}</option>`).join('')}</select></label>
+      ${LEAD_ROLES.map(r=>leadSel(r.id,r.label)).join('')}
+      <label class="f wide">Headliner artist<input type="text" data-f="headliner" value="${esc(s.headliner)}" placeholder="Who's headlining"></label>
+      <label class="f wide">Opening artists<textarea data-f="openers" placeholder="One per line" aria-label="Opening artists">${esc(s.openers)}</textarea></label>
       <label class="f wide">Agent or contact<input type="text" id="f-contact" data-f="contact" value="${esc(s.contact)}" placeholder="Who we're dealing with"></label>
       <label class="f wide">Booking notes<textarea id="f-notes" data-f="notes" placeholder="Deal terms, ticketing, anything the team should know">${esc(s.notes)}</textarea></label>
     </div>
     ${o.length?`<div class="note${clash(s)?' bad':''}"><span><strong>${clash(s)?'Double-booked.':'Same room, same date:'}</strong> ${o.map(x=>esc(x.title||'Untitled event')+' ('+(x.stage==='hold'?HOLDS[x.hold]:esc(stageOf(x.stage).name))+')').join(', ')} ${clash(s)?'is also locked in for':'also has'} ${esc(roomsLabel(s.rooms))} on this date.</span></div>`:''}
-    ${rosBlock(s)}${securityBlock(s)}${waitBlock(s)}${secs}${linkBlock(s)}${filesBlock(s)}${commentBlock(s)}${footBlock('event')}`;
+    ${rosBlock(s)}${securityBlock(s)}${waitBlock(s)}${secs}${vendorsBlock(s)}${floorplanBlock(s)}${linkBlock(s)}${filesBlock(s)}${commentBlock(s)}${footBlock('event')}`;
 }
 function taskBody(t){
   const col=tcol(t.col),list=colTasks(t.col),n=list.indexOf(t)+1;
@@ -664,7 +726,7 @@ function taskBody(t){
     </div>
     <div class="block">${pri}</div>
     ${waitBlock(t)}
-    <div class="block"><div class="bhead"><strong>Steps</strong><span class="hint">${t.items.filter(i=>i.d).length}/${t.items.length}</span></div>${checklist('__steps',t.items,'Add a step and press Enter')}</div>
+    ${collapsible('steps','Steps',t.items.filter(i=>i.d).length+'/'+t.items.length,checklist('__steps',t.items,'Add a step and press Enter'))}
     ${linkBlock(t)}${filesBlock(t)}${commentBlock(t)}${footBlock('task')}`;
 }
 function teamBody(){
@@ -792,6 +854,7 @@ document.addEventListener('keydown',e=>{
   if(t.id==='link-in'){if(e.key==='Enter'){const r=linkCandidates(t.value)[0];if(r){addLink(open.id,r.id);renderMain();renderDrawer()}}else if(e.key==='Escape')$('#link-res').hidden=true;return}
   if(t.id==='comment-in'&&e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();addComment();return}
   if(t.id==='add-ros'&&e.key==='Enter'){e.preventDefault();const c=cur(),v=t.value.trim();if(c&&v){c.runOfShow.push({label:v,value:''});save(open.k,open.id);renderDrawer();const a=$('#add-ros');if(a)a.focus()}return}
+  if(t.id==='add-vendor'&&e.key==='Enter'){e.preventDefault();const c=cur(),v=t.value.trim();if(c&&v){c.vendors.push({name:v,providing:'',contact:''});save(open.k,open.id);renderDrawer();const a=$('#add-vendor');if(a)a.focus()}return}
   if(t.id&&t.id.startsWith('np-')&&e.key==='Enter'){addPerson();return}
   if(t.id&&t.id.startsWith('nu-')&&e.key==='Enter'){adminAct('user-add');return}
   if(t.id==='reset-pw'&&e.key==='Enter'){adminAct('reset-save',resetFor);return}
@@ -842,6 +905,7 @@ document.addEventListener('click',async e=>{
     const redraw=()=>{save(open.k,open.id);renderMain();renderDrawer()};
     if(a==='del-item'){listOf(c,act.dataset.sec).splice(+act.dataset.i,1);return redraw()}
     if(a==='del-ros'){c.runOfShow.splice(+act.dataset.i,1);return redraw()}
+    if(a==='del-vendor'){c.vendors.splice(+act.dataset.i,1);return redraw()}
     if(a==='del-wait'){c.waiting.splice(+act.dataset.i,1);return redraw()}
     if(a==='add-comment')return addComment();
     if(a==='del-comment'){const x=c.comments[+act.dataset.i];if(x&&x.author!==myEmail)return;c.comments.splice(+act.dataset.i,1);return redraw()}
@@ -856,6 +920,7 @@ document.addEventListener('click',async e=>{
     if(a==='del-no'){confirmDel=false;return renderDrawer()}
     if(a==='del-yes'){const k=open.k,id=open.id;closeDrawer();await removeCard(k,id);return renderMain()}
     if(a==='pick'){return $('#up-file').click()}
+    if(a==='pick-floorplan'){return $('#up-floorplan').click()}
     if(a==='del-file'){const f=c.files.splice(+act.dataset.i,1)[0];redraw();if(assets&&f){try{await assets.delete(f.id)}catch(err){}}return}
   }
   const nd=e.target.closest('[data-newdate]');if(nd)return newCard('show',nd.dataset.newdate);
@@ -880,6 +945,9 @@ $('#overlay').addEventListener('input',e=>{
   else if(t.dataset.i!==undefined&&t.dataset.sec)listOf(c,t.dataset.sec)[+t.dataset.i].t=t.value;
   else if(t.dataset.ros!==undefined)c.runOfShow[+t.dataset.ros][t.dataset.rosf]=t.value;
   else if(t.dataset.sf!==undefined)c.security[t.dataset.sf]=t.value;
+  else if(t.dataset.dept!==undefined&&t.dataset.deptf)c.sections[t.dataset.dept][t.dataset.deptf]=t.value;
+  else if(t.dataset.lead!==undefined)c.leads[t.dataset.lead]=t.value;
+  else if(t.dataset.vendor!==undefined&&t.dataset.vf)c.vendors[+t.dataset.vendor][t.dataset.vf]=t.value;
   else return;
   save(open.k,open.id);renderMain();
   if(t.tagName==='SELECT'||t.type==='date')renderDrawer();
@@ -892,18 +960,20 @@ $('#overlay').addEventListener('change',async e=>{
   if(t.type==='checkbox'&&t.dataset.sec){listOf(c,t.dataset.sec)[+t.dataset.i].d=t.checked;save(open.k,open.id);renderMain();renderDrawer();return}
   if(t.type==='checkbox'&&t.dataset.roomPick!==undefined){const r=t.dataset.roomPick;if(t.checked){if(!c.rooms.includes(r))c.rooms.push(r)}else c.rooms=c.rooms.filter(x=>x!==r);save(open.k,open.id);renderMain();renderDrawer();return}
   if(t.type==='checkbox'&&t.dataset.sf!==undefined){c.security[t.dataset.sf]=t.checked;save(open.k,open.id);return}
-  if(t.id==='up-file'&&assets){
-    const k=open.k,id=open.id,tag=$('#up-tag').value,list=[...t.files];t.value='';
-    for(const f of list){
-      const ext=f.name.split('.').pop().toLowerCase(),type=TYPES[ext];
-      if(!type){toast(`Can't store .${ext} files here. Save "${f.name}" as a PDF and upload that.`);continue}
-      toast('Uploading '+f.name+'…');
-      try{const r=await assets.upload(f,{type});const cc=mapOf(k).get(id);if(!cc)break;
-        cc.files.push({id:r.id,name:f.name,type:r.contentType,size:r.sizeBytes,tag});save(k,id);toast('Uploaded '+f.name);renderMain();if(open&&open.id===id)renderDrawer()}
-      catch(err){const code=err&&err.code;toast(code==='too_large'?f.name+' is over the 20 MB limit.':code==='quota_or_state'?'Storage for this board is full. Remove some files first.':code==='unsupported_type'?f.name+" isn't a file type this board can store.":'Could not upload '+f.name+'. Try again.')}
-    }
-  }
+  if(t.id==='up-file'&&assets){const tag=$('#up-tag').value,list=[...t.files];t.value='';await doUpload(list,tag)}
+  if(t.id==='up-floorplan'&&assets){const list=[...t.files];t.value='';await doUpload(list,'Floorplan')}
 });
+async function doUpload(list,tag){
+  if(!assets||!open)return;const k=open.k,id=open.id;
+  for(const f of list){
+    const ext=f.name.split('.').pop().toLowerCase(),type=TYPES[ext];
+    if(!type){toast(`Can't store .${ext} files here. Save "${f.name}" as a PDF and upload that.`);continue}
+    toast('Uploading '+f.name+'…');
+    try{const r=await assets.upload(f,{type});const cc=mapOf(k).get(id);if(!cc)break;
+      cc.files.push({id:r.id,name:f.name,type:r.contentType,size:r.sizeBytes,tag});save(k,id);toast('Uploaded '+f.name);renderMain();if(open&&open.id===id)renderDrawer()}
+    catch(err){const code=err&&err.code;toast(code==='too_large'?f.name+' is over the 20 MB limit.':code==='quota_or_state'?'Storage for this board is full. Remove some files first.':code==='unsupported_type'?f.name+" isn't a file type this board can store.":'Could not upload '+f.name+'. Try again.')}
+  }
+}
 async function adminAct(a,uid){
   const val=id=>{const el=document.getElementById(id);return el?el.value:''};
   try{

@@ -936,10 +936,13 @@ document.addEventListener('drop',e=>{if(!drag)return;
 
 /* ---------- server connection ---------- */
 const API={async req(method,url,body,headers){
-  const isBlob=typeof Blob!=='undefined'&&body instanceof Blob;
-  const hd=Object.assign({'x-requested-with':'eventboard'},body!==undefined&&!isBlob?{'content-type':'application/json'}:{},headers||{});
+  // Blob and FormData bodies are sent as-is, with no content-type header set
+  // manually - for FormData especially, the browser must set its own
+  // multipart boundary header, which a hardcoded header would break.
+  const isRaw=(typeof Blob!=='undefined'&&body instanceof Blob)||(typeof FormData!=='undefined'&&body instanceof FormData);
+  const hd=Object.assign({'x-requested-with':'eventboard'},body!==undefined&&!isRaw?{'content-type':'application/json'}:{},headers||{});
   let r;
-  try{r=await fetch(url,{method,headers:hd,credentials:'same-origin',body:body===undefined?undefined:isBlob?body:JSON.stringify(body)})}
+  try{r=await fetch(url,{method,headers:hd,credentials:'same-origin',body:body===undefined?undefined:isRaw?body:JSON.stringify(body)})}
   catch(e){throw Object.assign(new Error("Can't reach the board server."),{status:0,code:'unavailable'})}
   let j=null;try{j=await r.json()}catch(e){}
   if(r.status===401&&me&&j&&j.code==='signed_out')signedOut();
@@ -969,7 +972,12 @@ function makeDb(initial){
   };
 }
 function makeAssets(){return {
-  upload:(file,o)=>API.req('POST','/api/files',file,{'content-type':o.type,'x-filename':encodeURIComponent(file.name)}),
+  // Sent as multipart/form-data (standard file-upload encoding), not a raw
+  // request body - some hosts' security modules (ModSecurity and similar)
+  // flag certain binary content, PDFs especially, as suspicious when it
+  // arrives as a raw POST body instead of the conventional multipart form a
+  // browser's own <input type=file> would normally produce.
+  upload:(file,o)=>{const fd=new FormData();fd.append('file',file,file.name);fd.append('type',o.type);return API.req('POST','/api/files',fd,{'x-filename':encodeURIComponent(file.name)})},
   delete:id=>API.req('DELETE','/api/files/'+encodeURIComponent(id))}}
 let offTimer=null,pollCursor=0,pollTimer=null,usersSnapshot='';
 /* Polling replacement for the old EventSource('/api/events'): hits GET /api/changes?since=<cursor>

@@ -225,6 +225,15 @@ final class Router
  * non-GET /api/* requests, dispatches to $router, and turns any thrown
  * ApiError/Throwable into a JSON error response — mirroring server.js's
  * top-level try/catch.
+ *
+ * The expected x-requested-with value is the conventional 'XMLHttpRequest'
+ * (what jQuery/most browser AJAX libraries send by default) rather than an
+ * app-specific string — the CSRF defense doesn't depend on the value being
+ * secret or unusual, only on it being a custom header a cross-origin
+ * request can't attach without a CORS preflight the browser would block
+ * here anyway; a plain cross-site <form> POST can't set it at all. Using
+ * the conventional value costs nothing and matches what some WAF rulesets
+ * treat as a signal of ordinary browser AJAX traffic.
  */
 function run_api(Router $router): void
 {
@@ -239,7 +248,7 @@ function run_api(Router $router): void
         $path = (string) parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
 
         if (str_starts_with($path, '/api/') && $method !== 'GET'
-            && ($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '') !== 'eventboard') {
+            && ($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '') !== 'XMLHttpRequest') {
             throw new ApiError(403, 'forbidden', 'Request blocked.');
         }
 

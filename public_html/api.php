@@ -276,17 +276,42 @@ $router->add('DELETE', '/api/users/:id', function (array $params, ?array $me): v
 /* ---------- files ---------- */
 
 $router->add('POST', '/api/files', function (array $params, ?array $user): void {
-    // The browser sends the file as the raw request body (not multipart
-    // $_FILES), with the real MIME type and original filename in headers —
-    // matches server.js's POST /api/files exactly (see assets.upload() in
-    // public/index.html). $_SERVER['CONTENT_TYPE'] reflects the request's
-    // actual Content-Type header, same thing Node reads off req.headers.
-    $type = strtolower(trim(explode(';', (string) ($_SERVER['CONTENT_TYPE'] ?? ''))[0]));
+    // Sent as multipart/form-data (a real file field named "file", plus a
+    // "type" field) - the standard encoding any real <input type=file>
+    // form produces - rather than a raw POST body. The host's ModSecurity
+    // WAF was returning a 406 for PDF uploads specifically (never images
+    // or text) when sent raw.
+    if (!isset($_FILES['file']) || !is_array($_FILES['file'])) {
+        // Either nothing was sent, or PHP dropped the whole request before
+        // populating $_FILES/$_POST at all because it exceeded
+        // post_max_size (which leaves no error code to read here) - treat
+        // a missing file this early in a real upload attempt as over the
+        // size limit, the far more likely cause than a client sending no
+        // file at all.
+        throw new ApiError(413, 'too_large', 'That is over the size limit.');
+    }
+    $error = (int) $_FILES['file']['error'];
+    if ($error === UPLOAD_ERR_INI_SIZE || $error === UPLOAD_ERR_FORM_SIZE) {
+        throw new ApiError(413, 'too_large', 'That is over the size limit.');
+    }
+    if ($error !== UPLOAD_ERR_OK) {
+        throw new ApiError(400, 'invalid_request', 'That file could not be uploaded.');
+    }
+
+    $type = strtolower(trim((string) ($_POST['type'] ?? '')));
     if (!in_array($type, FILE_TYPES, true)) {
         throw new ApiError(415, 'unsupported_type', 'That file type is not allowed. Use PDF, images, text or MP4.');
     }
-    $rawName = (string) ($_SERVER['HTTP_X_FILENAME'] ?? 'file');
-    $name = rawurldecode($rawName);
+
+    $size = (int) $_FILES['file']['size'];
+    if ($size > max_upload_bytes()) {
+        throw new ApiError(413, 'too_large', 'That is over the size limit.');
+    }
+    if ($size <= 0) {
+        throw new ApiError(400, 'invalid_request', 'That file is empty.');
+    }
+
+    $name = (string) $_FILES['file']['name'];
     if ($name === '') {
         $name = 'file';
     }
@@ -297,16 +322,16 @@ $router->add('POST', '/api/files', function (array $params, ?array $user): void 
     if ($name === '') {
         $name = 'file';
     }
-    // Reuses read_raw_body() (lib/http.php) rather than read_json_body()/
-    // read_json_doc() — the uploaded bytes aren't JSON.
-    $body = read_raw_body(max_upload_bytes());
-    if ($body === '') {
-        throw new ApiError(400, 'invalid_request', 'That file is empty.');
-    }
+
     $id = new_id();
-    file_put_contents(upload_dir() . '/' . $id, $body);
-    Q::addFile($id, $name, $type, strlen($body), now_ms(), $user['id']);
-    send_json(200, ['id' => $id, 'url' => "/_blob/$id", 'sizeBytes' => strlen($body), 'contentType' => $type]);
+    // move_uploaded_file() (not file_put_contents()) verifies the source
+    // path genuinely came from this request's multipart upload, which is
+    // the whole point of using it over a plain file copy here.
+    if (!move_uploaded_file($_FILES['file']['tmp_name'], upload_dir() . '/' . $id)) {
+        throw new ApiError(500, 'error', 'Could not save that file.');
+    }
+    Q::addFile($id, $name, $type, $size, now_ms(), $user['id']);
+    send_json(200, ['id' => $id, 'url' => "/_blob/$id", 'sizeBytes' => $size, 'contentType' => $type]);
 }, 'user');
 
 $router->add('GET', '/_blob/:id', function (array $params, ?array $user): void {

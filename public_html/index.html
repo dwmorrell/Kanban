@@ -1006,14 +1006,22 @@ document.addEventListener('drop',e=>{if(!drag)return;
 
 /* ---------- server connection ---------- */
 const API={async req(method,url,body,headers){
-  const isBlob=typeof Blob!=='undefined'&&body instanceof Blob;
+  // Blob (plain file download) and FormData (multipart upload) bodies are
+  // sent as-is, with no content-type header set manually - for FormData
+  // especially, the browser must set its own multipart boundary, which a
+  // hardcoded header would break (and did, before this).
+  const isRaw=(typeof Blob!=='undefined'&&body instanceof Blob)||(typeof FormData!=='undefined'&&body instanceof FormData);
   // ModSecurity (the host's WAF) rejects some fetch() calls with a 406 when
   // Accept is missing or left at fetch's own default of '*/*' - notably hit
   // on PDF uploads. A browser-style Accept value, present on every request,
   // works around that at the WAF layer before it ever reaches api.php.
-  const hd=Object.assign({'x-requested-with':'eventboard','accept':'text/html,application/xhtml+xml,application/xml;q=0.9,application/json,*/*;q=0.8'},body!==undefined&&!isBlob?{'content-type':'application/json'}:{},headers||{});
+  // x-requested-with uses 'XMLHttpRequest' (the jQuery/browser-AJAX
+  // convention most WAF rulesets recognize), not an app-specific string -
+  // see run_api()'s docblock in lib/http.php for why the CSRF defense
+  // doesn't depend on the value itself.
+  const hd=Object.assign({'x-requested-with':'XMLHttpRequest','accept':'text/html,application/xhtml+xml,application/xml;q=0.9,application/json,*/*;q=0.8'},body!==undefined&&!isRaw?{'content-type':'application/json'}:{},headers||{});
   let r;
-  try{r=await fetch(url,{method,headers:hd,credentials:'same-origin',body:body===undefined?undefined:isBlob?body:JSON.stringify(body)})}
+  try{r=await fetch(url,{method,headers:hd,credentials:'same-origin',body:body===undefined?undefined:isRaw?body:JSON.stringify(body)})}
   catch(e){throw Object.assign(new Error("Can't reach the board server."),{status:0,code:'unavailable'})}
   let j=null;try{j=await r.json()}catch(e){}
   if(r.status===401&&me&&j&&j.code==='signed_out')signedOut();
@@ -1042,8 +1050,12 @@ function makeDb(initial){
     collection(c){return {onSnapshot(next){(colL[c]=colL[c]||[]).push(next);setTimeout(()=>fireCol(c));return ()=>{}}}}
   };
 }
+// Sent as multipart/form-data (the standard encoding any real <input
+// type=file> form produces, same as e.g. WordPress's own uploader) rather
+// than a raw request body - the host's ModSecurity WAF was returning a
+// 406 for PDF uploads specifically (never images or text) when sent raw.
 function makeAssets(){return {
-  upload:(file,o)=>API.req('POST','/api/files',file,{'content-type':o.type,'x-filename':encodeURIComponent(file.name)}),
+  upload:(file,o)=>{const fd=new FormData();fd.append('file',file,file.name);fd.append('type',o.type);return API.req('POST','/api/files',fd)},
   delete:id=>API.req('DELETE','/api/files/'+encodeURIComponent(id))}}
 let offTimer=null,pollCursor=0,pollTimer=null,usersSnapshot='';
 /* Polling replacement for the old EventSource('/api/events'): hits GET /api/changes?since=<cursor>

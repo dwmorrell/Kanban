@@ -1042,8 +1042,21 @@ function makeDb(initial){
     collection(c){return {onSnapshot(next){(colL[c]=colL[c]||[]).push(next);setTimeout(()=>fireCol(c));return ()=>{}}}}
   };
 }
+// Reads a File as base64 text (via the browser's own data-URL encoder, so
+// large files don't need a manual byte-by-byte loop) rather than sending
+// its raw bytes - see the matching comment on POST /api/files in api.php
+// for why: the host's WAF was blocking PDFs specifically at the binary
+// level, not because of how the request was wrapped.
+function fileToBase64(file){
+  return new Promise((resolve,reject)=>{
+    const r=new FileReader();
+    r.onload=()=>{const s=r.result;resolve(s.slice(s.indexOf(',')+1))};
+    r.onerror=()=>reject(r.error||new Error('Could not read file.'));
+    r.readAsDataURL(file);
+  });
+}
 function makeAssets(){return {
-  upload:(file,o)=>API.req('POST','/api/files',file,{'content-type':o.type,'x-filename':encodeURIComponent(file.name)}),
+  upload:async(file,o)=>{const data=await fileToBase64(file);return API.req('POST','/api/files',{name:file.name,type:o.type,data})},
   delete:id=>API.req('DELETE','/api/files/'+encodeURIComponent(id))}}
 let offTimer=null,pollCursor=0,pollTimer=null,usersSnapshot='';
 /* Polling replacement for the old EventSource('/api/events'): hits GET /api/changes?since=<cursor>

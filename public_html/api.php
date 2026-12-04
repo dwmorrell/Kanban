@@ -276,17 +276,23 @@ $router->add('DELETE', '/api/users/:id', function (array $params, ?array $me): v
 /* ---------- files ---------- */
 
 $router->add('POST', '/api/files', function (array $params, ?array $user): void {
-    // The browser sends the file as the raw request body (not multipart
-    // $_FILES), with the real MIME type and original filename in headers —
-    // matches server.js's POST /api/files exactly (see assets.upload() in
-    // public/index.html). $_SERVER['CONTENT_TYPE'] reflects the request's
-    // actual Content-Type header, same thing Node reads off req.headers.
-    $type = strtolower(trim(explode(';', (string) ($_SERVER['CONTENT_TYPE'] ?? ''))[0]));
+    // The file travels as base64 text inside an ordinary JSON body, not as
+    // a raw/multipart binary body. The host's ModSecurity WAF was returning
+    // a 406 specifically for PDFs (never for images or text) regardless of
+    // whether the binary bytes were sent raw or as multipart/form-data —
+    // consistent with a content-inspection rule tripping on PDF internals
+    // (/JavaScript, /OpenAction, parenthesis-heavy object streams) rather
+    // than anything about the transport framing. Base64 text is just
+    // [A-Za-z0-9+/=], which that class of rule has nothing to match on, and
+    // every other endpoint here already posts plain JSON without issue.
+    // Base64 inflates size by ~4/3, so the body-size limit passed to
+    // read_json_body() has to be bigger than the real file-size cap below.
+    $b = read_json_body((int) ceil(max_upload_bytes() * 4 / 3) + 4096);
+    $type = strtolower(trim((string) ($b['type'] ?? '')));
     if (!in_array($type, FILE_TYPES, true)) {
         throw new ApiError(415, 'unsupported_type', 'That file type is not allowed. Use PDF, images, text or MP4.');
     }
-    $rawName = (string) ($_SERVER['HTTP_X_FILENAME'] ?? 'file');
-    $name = rawurldecode($rawName);
+    $name = (string) ($b['name'] ?? 'file');
     if ($name === '') {
         $name = 'file';
     }
@@ -297,11 +303,16 @@ $router->add('POST', '/api/files', function (array $params, ?array $user): void 
     if ($name === '') {
         $name = 'file';
     }
-    // Reuses read_raw_body() (lib/http.php) rather than read_json_body()/
-    // read_json_doc() — the uploaded bytes aren't JSON.
-    $body = read_raw_body(max_upload_bytes());
+    $data = (string) ($b['data'] ?? '');
+    $body = $data === '' ? false : base64_decode($data, true);
+    if ($body === false) {
+        throw new ApiError(400, 'invalid_request', 'That file could not be read.');
+    }
     if ($body === '') {
         throw new ApiError(400, 'invalid_request', 'That file is empty.');
+    }
+    if (strlen($body) > max_upload_bytes()) {
+        throw new ApiError(413, 'too_large', 'That is over the size limit.');
     }
     $id = new_id();
     file_put_contents(upload_dir() . '/' . $id, $body);

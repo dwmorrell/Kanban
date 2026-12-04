@@ -56,10 +56,11 @@ define('DB_PASS', 'changeme');
  * UPLOAD_DIR defaults to public_html/private/uploads if undefined — only
  * set it if uploads specifically need to live somewhere else. Raising
  * MAX_UPLOAD_MB here alone is not enough to accept bigger files: PHP's own
- * post_max_size limit must also be raised, since the browser sends the
- * uploaded bytes as the raw POST body, not a multipart form file — see
- * .user.ini in this same directory and the README's "Deploying to cPanel"
- * section.
+ * post_max_size limit must also be raised, and by more than MAX_UPLOAD_MB
+ * itself — the browser sends the uploaded bytes as base64 text inside a
+ * JSON body (not a multipart form file), which inflates the real file size
+ * by about 4/3. See .user.ini in this same directory and the README's
+ * "Deploying to cPanel" section.
  */
 // define('UPLOAD_DIR', __DIR__ . '/private/uploads');
 define('MAX_UPLOAD_MB', 25);

@@ -164,7 +164,7 @@ Without either, run it once via a temporary Cron Job instead: add a one-off job 
 
 ### Upload size
 
-`POST /api/files` sends the uploaded file as the raw request body, so PHP's `post_max_size` — not `upload_max_filesize` — is what actually limits it here. The `.user.ini` you uploaded in step 2 already raises both of these, plus `memory_limit` and `max_execution_time`, with headroom over `config.php`'s default `MAX_UPLOAD_MB` of 25. If you raise `MAX_UPLOAD_MB` in `config.php`, raise `.user.ini`'s `upload_max_filesize`/`post_max_size` to match. `.user.ini` changes can take up to 5 minutes to take effect — don't panic-debug an upload failure immediately after editing it.
+`POST /api/files` sends the uploaded file as base64 text inside a JSON body (not a raw binary or multipart form — the host's ModSecurity WAF was returning a 406 for PDFs specifically when the raw bytes went over the wire, regardless of framing), so PHP's `post_max_size` — not `upload_max_filesize` — is what actually limits it here. Base64 inflates the file by about 4/3, so the real cap is lower than `post_max_size` suggests. The `.user.ini` you uploaded in step 2 already raises both of these (scaled for that 4/3 inflation), plus `memory_limit` and `max_execution_time`, with headroom over `config.php`'s default `MAX_UPLOAD_MB` of 25. If you raise `MAX_UPLOAD_MB` in `config.php`, raise `.user.ini`'s `upload_max_filesize`/`post_max_size` to match, scaled by the same 4/3. `.user.ini` changes can take up to 5 minutes to take effect — don't panic-debug an upload failure immediately after editing it.
 
 ### Backups
 

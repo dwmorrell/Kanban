@@ -6,8 +6,8 @@
  * is the thin entry point that wires this against the real DB and
  * lib/apps_script_client.php.
  *
- * PHP-specific gotcha this file is written around (see
- * docs/PHP_REWRITE_PLAN.md): the JS version groups parsed rows by column,
+ * PHP-specific gotcha this file is written around: the JS version groups
+ * parsed rows by column,
  * sorts each group by priority, then assigns `rank` by mutating each row
  * object in place — this works in JS because objects are reference types,
  * so the same object sitting in the flat `parsed` array also sees the

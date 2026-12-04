@@ -3,15 +3,13 @@
  * Front controller for Event Board's PHP API.
  *
  * CRUD endpoints: GET /api/status, GET /api/state, PUT/DELETE
- * /api/docs/{col}/{id}, GET /api/changes (the polling replacement for the
+ * /api/docs/{col}/{id}, GET /api/changes (polling, replacing the original
  * Node version's SSE /api/events), auth/admin endpoints (/api/setup,
  * /api/login, /api/logout, /api/password, /api/me, /api/users,
- * /api/test-email), and the email-notification hook on doc writes.
- * File upload/download (/api/files, /_blob/{id}) is a separate build-order
- * item and is not registered here yet.
+ * /api/test-email), file upload/download (/api/files, /_blob/{id}), and the
+ * email-notification hook on doc writes.
  *
- * .htaccess routing /api/* here is item 8; until then this file is only
- * reachable by pointing a request at it directly.
+ * public_html/.htaccess routes /api/* and /_blob/* here.
  */
 declare(strict_types=1);
 
@@ -278,9 +276,8 @@ $router->add('DELETE', '/api/users/:id', function (array $params, ?array $me): v
 $router->add('POST', '/api/files', function (array $params, ?array $user): void {
     // The browser sends the file as the raw request body (not multipart
     // $_FILES), with the real MIME type and original filename in headers —
-    // matches server.js's POST /api/files exactly (see assets.upload() in
-    // public/index.html). $_SERVER['CONTENT_TYPE'] reflects the request's
-    // actual Content-Type header, same thing Node reads off req.headers.
+    // see assets.upload() in index.html. $_SERVER['CONTENT_TYPE'] reflects
+    // the request's actual Content-Type header.
     $type = strtolower(trim(explode(';', (string) ($_SERVER['CONTENT_TYPE'] ?? ''))[0]));
     if (!in_array($type, FILE_TYPES, true)) {
         throw new ApiError(415, 'unsupported_type', 'That file type is not allowed. Use PDF, images, text or MP4.');
@@ -350,5 +347,46 @@ $router->add('POST', '/api/test-email', function (array $params, ?array $user): 
     }
     send_json(200, ['ok' => true, 'to' => $user['email']]);
 }, 'admin');
+
+$router->add('POST', '/api/feedback', function (array $params, ?array $user): void {
+    $b = read_json_body();
+    $message = trim((string) ($b['message'] ?? ''));
+    if ($message === '') {
+        throw new ApiError(400, 'invalid_request', 'Write something before sending.');
+    }
+    $message = substr($message, 0, 5000);
+    $page = trim((string) ($b['page'] ?? ''));
+    $who = ($user['name'] ?? '') !== '' ? $user['name'] : $user['email'];
+
+    // Always logged, regardless of whether FEEDBACK_EMAIL is configured or
+    // the send succeeds — a fallback record visible via cPanel's error log,
+    // not just lost if mail() fails or the setting was never filled in.
+    error_log(sprintf(
+        'Feedback from %s <%s>%s: %s',
+        $who,
+        $user['email'],
+        $page !== '' ? " ($page)" : '',
+        $message
+    ));
+
+    $to = defined('FEEDBACK_EMAIL') ? trim((string) FEEDBACK_EMAIL) : '';
+    $emailed = false;
+    if ($to !== '') {
+        try {
+            // Unconditional, not send_mail(): feedback always attempts to go
+            // to this one fixed address regardless of whether the general
+            // MAIL_ENABLED-gated @ mention/assignment alerts are turned on.
+            send_mail_unconditional(
+                $to,
+                "Event Board feedback from $who",
+                "From: $who <{$user['email']}>\n" . ($page !== '' ? "Page: $page\n" : '') . "\n$message\n"
+            );
+            $emailed = true;
+        } catch (Throwable $e) {
+            error_log('Feedback email failed: ' . $e->getMessage());
+        }
+    }
+    send_json(200, ['ok' => true, 'emailed' => $emailed]);
+}, 'user');
 
 run_api($router);

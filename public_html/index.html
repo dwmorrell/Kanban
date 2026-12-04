@@ -216,7 +216,7 @@ textarea{resize:vertical;min-height:64px}
 .authbox h2{margin:0;font-family:var(--display);font-stretch:112%;font-weight:800;font-size:22px}
 .authbox label.f input{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:9px 10px;font-size:15px;font-weight:400;letter-spacing:0;text-transform:none;color:var(--ink)}
 .err{color:var(--danger);margin:0;font-size:13px}
-body.auth .top .seg,body.auth #new-card,body.auth #filters,body.auth #notes{display:none}
+body.auth .top .seg,body.auth #new-card,body.auth #feedback-btn,body.auth #filters,body.auth #notes{display:none}
 .urow{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:6px 0;border-bottom:1px solid var(--line)}
 .urow .wtxt{flex:1;min-width:160px;display:flex;flex-direction:column;overflow-wrap:anywhere}
 .urow small{color:var(--muted);font-size:12px}
@@ -233,6 +233,7 @@ body.auth .top .seg,body.auth #new-card,body.auth #filters,body.auth #notes{disp
       <button type="button" data-view="tasks" aria-pressed="false">Tasks</button>
       <button type="button" data-view="cal" aria-pressed="false">Calendar</button>
     </div>
+    <button type="button" class="btn small" id="feedback-btn" data-act="feedback">Feedback</button>
     <button type="button" class="btn primary" id="new-card">+ New event</button>
   </header>
   <div class="filters" id="filters"></div>
@@ -332,7 +333,7 @@ function lsSet(k,v){try{localStorage.setItem(k,v)}catch(e){}}
 myEmail=lsGet('eb-me');
 const mapOf=k=>k==='task'?tasks:shows;
 function find(id){if(shows.has(id))return {k:'show',id,c:shows.get(id)};if(tasks.has(id))return {k:'task',id,c:tasks.get(id)};return null}
-const cur=()=>open&&open.k!=='team'?mapOf(open.k).get(open.id):null;
+const cur=()=>open&&open.k!=='team'&&open.k!=='feedback'?mapOf(open.k).get(open.id):null;
 
 function toast(msg){const t=$('#toast');t.textContent=msg;t.hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>t.hidden=true,4200)}
 function parseDate(s){if(!s)return null;const p=s.split('-').map(Number);return new Date(p[0],p[1]-1,p[2])}
@@ -667,6 +668,11 @@ function taskBody(t){
     <div class="block"><div class="bhead"><strong>Steps</strong><span class="hint">${t.items.filter(i=>i.d).length}/${t.items.length}</span></div>${checklist('__steps',t.items,'Add a step and press Enter')}</div>
     ${linkBlock(t)}${filesBlock(t)}${commentBlock(t)}${footBlock('task')}`;
 }
+function feedbackBody(){
+  return `<div class="block"><p class="hint">Report a bug, request something, or just leave a note — this goes straight to the board's maintainer.</p>
+    <textarea id="fb-message" rows="6" placeholder="What's going on?" aria-label="Feedback message"></textarea>
+    <div class="row"><button type="button" class="btn primary" data-act="feedback-send">Send</button></div></div>`;
+}
 function teamBody(){
   return `${accountBlock()}${loginsBlock()}
     <div class="block"><strong>Crew</strong><p class="hint">Fabricators, techs and others you assign tasks to or @ on cards, including people without a login. Everyone with a login is included automatically.</p>
@@ -703,6 +709,7 @@ function renderDrawer(){
   const old=ov.querySelector('.dbody');const st=old?old.scrollTop:0;
   let head,body;
   if(open.k==='team'){head=`<div class="dhead" style="--c:var(--accent)"><span class="stage-dot"></span><p>Team and logins</p><button type="button" class="btn small" data-act="close">Close</button></div>`;body=teamBody()}
+  else if(open.k==='feedback'){head=`<div class="dhead" style="--c:var(--accent)"><span class="stage-dot"></span><p>Feedback</p><button type="button" class="btn small" data-act="close">Close</button></div>`;body=feedbackBody()}
   else{
     const c=cur();if(!c){open=null;back=[];ov.innerHTML='';return}
     const prev=back.length?back[back.length-1]:null;const pr=prev&&prev.k!=='team'?find(prev.id):null;
@@ -738,6 +745,17 @@ function addWait(){
   if(!m){toast('Start with an email address, like @alex@yourvenue.com, then what you need.');return}
   c.waiting.push({id:'w'+Date.now().toString(36),email:m[1].toLowerCase(),what:m[2]||'Needs your input',done:false,at:Date.now()});
   save(open.k,open.id);renderMain();renderDrawer();const n=$('#wait-in');if(n){n.value='';n.focus();updateSugg()}
+}
+async function sendFeedback(){
+  const inp=$('#fb-message');if(!inp)return;
+  const message=inp.value.trim();
+  if(!message){toast('Write something before sending.');return}
+  const btn=$('[data-act="feedback-send"]');if(btn)btn.disabled=true;
+  try{
+    await API.req('POST','/api/feedback',{message,page:location.href});
+    toast('Thanks — sent.');
+    closeDrawer();
+  }catch(e){toast(e.message||'Could not send that. Try again.');if(btn)btn.disabled=false}
 }
 function addComment(){
   const inp=$('#comment-in'),c=cur();if(!inp||!c)return;
@@ -815,6 +833,8 @@ document.addEventListener('click',async e=>{
   if(a==='close')return closeDrawer();
   if(a==='back'){open=back.pop();confirmDel=false;return renderDrawer()}
   if(a==='team'){if(open&&open.k!=='team')back.push(open);open={k:'team'};return renderDrawer()}
+  if(a==='feedback'){if(open&&open.k!=='team'&&open.k!=='feedback')back.push(open);open={k:'feedback'};return renderDrawer()}
+  if(a==='feedback-send')return sendFeedback();
   if(a==='wait-mine'){if(!myEmail){open={k:'team'};back=[];renderDrawer();const m=$('#me-in');if(m)m.focus();return toast('Add your email first.')}waitMine=!waitMine;return renderMain()}
   if(a==='load-examples')return loadExamples();
   if(a==='clear-examples')return clearExamples();
@@ -974,7 +994,7 @@ function makeAssets(){return {
 let offTimer=null,pollCursor=0,pollTimer=null,usersSnapshot='';
 /* Polling replacement for the old EventSource('/api/events'): hits GET /api/changes?since=<cursor>
    every ~3s. `cursor` seeds from /api/state's own cursor field (see the caller below), and each
-   response's `cursor` (a seq value, not a timestamp — see docs/PHP_REWRITE_PLAN.md) becomes the next
+   response's `cursor` (a seq value, not a timestamp — see lib/db.php's docsSince() for why) becomes the next
    poll's `since`. Each returned doc is fed into db.apply(col,id,data) exactly like the SSE handler
    did (data is already null for a deleted doc, so no separate "deleted" flag is needed here). */
 function connectLive(cursor){
@@ -1015,7 +1035,7 @@ function showAuth(kind){
   const f=$(setup?'#a-name':'#a-email');if(f)f.focus();
 }
 function refresh(){if(menuMode!=='rename')renderMain();
-  if(open){if(open.k!=='team'&&!mapOf(open.k).has(open.id)){open=null;back=[];renderDrawer()}else if(!$('#overlay').contains(document.activeElement))renderDrawer()}}
+  if(open){if(open.k!=='team'&&open.k!=='feedback'&&!mapOf(open.k).has(open.id)){open=null;back=[];renderDrawer()}else if(!$('#overlay').contains(document.activeElement))renderDrawer()}}
 {const v=lsGet('eb-view');if(['events','tasks','cal'].includes(v))view=v}
 renderMain();
 (async()=>{

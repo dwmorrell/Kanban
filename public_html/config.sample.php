@@ -74,6 +74,16 @@ define('MAX_UPLOAD_MB', 25);
 // define('MAIL_ENABLED', true);
 // define('MAIL_FROM', 'Event Board <no-reply@exdocreative.com>');
 
+/* ---------- feedback link ----------
+ * Entirely off unless FEEDBACK_EMAIL is defined — until then the Feedback
+ * link still works, but submissions only go to the PHP error log (still
+ * visible via cPanel's Errors tool), not anywhere by email. This is
+ * deliberately independent of MAIL_ENABLED above: feedback always goes to
+ * this one fixed address regardless of whether the general @ mention/
+ * assignment email alerts are turned on.
+ */
+// define('FEEDBACK_EMAIL', 'davis+boardfeedback@exdogroup.com');
+
 /* ---------- backups (cron/backup.php) ----------
  * BACKUP_DIR defaults to public_html/private/backups if undefined.
  * BACKUP_KEEP is how many dated backups to keep before the oldest are

@@ -113,6 +113,7 @@ function public_user(?array $u): ?array
         'email' => $u['email'],
         'name' => $u['name'],
         'role' => $u['role'],
+        'notifyEmail' => !array_key_exists('notify_email', $u) || (bool) $u['notify_email'],
     ];
 }
 

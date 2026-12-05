@@ -117,6 +117,25 @@ function ensure_schema(PDO $pdo): void
             reset_at BIGINT NOT NULL
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     ');
+
+    // users predates notify_email; add it the one time it's missing rather
+    // than in the CREATE TABLE above, since CREATE TABLE IF NOT EXISTS is a
+    // no-op against a users table that already exists from before this
+    // column did. Plain MySQL (unlike MariaDB) has no
+    // `ADD COLUMN IF NOT EXISTS`, hence the information_schema check.
+    if (!column_exists($pdo, 'users', 'notify_email')) {
+        $pdo->exec('ALTER TABLE users ADD COLUMN notify_email TINYINT(1) NOT NULL DEFAULT 1');
+    }
+}
+
+function column_exists(PDO $pdo, string $table, string $column): bool
+{
+    $stmt = $pdo->prepare(
+        'SELECT 1 FROM information_schema.columns
+         WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ? LIMIT 1'
+    );
+    $stmt->execute([$table, $column]);
+    return $stmt->fetch() !== false;
 }
 
 /**
@@ -194,6 +213,11 @@ final class Q
     public static function setUserRole(string $role, string $id): void
     {
         self::run('UPDATE users SET role = ? WHERE id = ?', [$role, $id]);
+    }
+
+    public static function setUserNotifyEmail(bool $notify, string $id): void
+    {
+        self::run('UPDATE users SET notify_email = ? WHERE id = ?', [$notify ? 1 : 0, $id]);
     }
 
     public static function setUserPass(string $pass, string $id): void

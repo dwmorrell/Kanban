@@ -196,6 +196,9 @@ $router->add('PATCH', '/api/me', function (array $params, ?array $user): void {
         $name = trim($b['name']);
         Q::setUserName($name !== '' ? substr($name, 0, 80) : $user['email'], $user['id']);
     }
+    if (array_key_exists('notifyEmail', $b)) {
+        Q::setUserNotifyEmail((bool) $b['notifyEmail'], $user['id']);
+    }
     // No broadcast needed: unlike Node's SSE push, every /api/changes poll
     // already re-fetches the full user list fresh (see user_payload() call
     // there), so the next poll picks this up automatically.

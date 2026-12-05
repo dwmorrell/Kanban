@@ -81,6 +81,15 @@ function notify_changes(string $col, string $id, ?array $before, array $after, a
         if (skip_mail($to, $actor)) {
             continue;
         }
+        // A secondary, per-user gate on top of mail_enabled() above: someone
+        // with a login can opt out of @ mention emails specifically (Team ->
+        // Your account), even while the board-wide MAIL_ENABLED flag is on.
+        // An email with no matching login (someone @ mentioned who never got
+        // one) has no preference to check and is still notified.
+        $recipient = Q::userByEmail($to);
+        if ($recipient !== null && !$recipient['notify_email']) {
+            continue;
+        }
         try {
             send_mail(
                 $to,

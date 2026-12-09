@@ -107,6 +107,12 @@ function listOf(c,sec){return sec==='__steps'?c.items:c.sections[sec].items}
 function defaultRunOfShow(){return ['Load-in','Soundcheck','Doors','Support set time','Headliner set time','Curfew / End','Strike'].map(label=>({label,value:''}))}
 const SECURITY_TEXT_FIELDS=['outsideSecurity','entryRequirements','riderSecurity','parkingClosures','metalDetector','staffNames','emsCompany'];
 function defaultSecurity(){const o={};SECURITY_TEXT_FIELDS.forEach(k=>o[k]='');o.emsConfirmed=false;return o}
+// Artist-comfort/logistics needs - distinct from the technical "Rider
+// verification" checklist in SECTIONS (stage/production requirements).
+// "Hospitality reviewed" in that checklist refers to having gone through
+// these details, not to storing them - this is where they actually live.
+const HOSPITALITY_FIELDS=['greenRoom','rider','food','lodging','transportation'];
+function defaultHospitality(){const o={};HOSPITALITY_FIELDS.forEach(k=>o[k]='');return o}
 const LEAD_ROLES=[{id:'ld',label:'LD'},{id:'soundEngineer',label:'Sound engineer'},{id:'tourManager',label:'Tour manager'},{id:'stageManager',label:'Stage manager'},{id:'houseOpeningProductionManager',label:'House opening production manager'},{id:'houseClosingEventManager',label:'House closing event manager'}];
 // Sentinel select value meaning "not house staff - filled by an outside/
 // touring person instead", picked for a LEAD_ROLES role. Can't collide
@@ -146,6 +152,11 @@ function normalize(k,c){
     SECURITY_TEXT_FIELDS.forEach(k=>c.security[k]=String(c.security[k]||''));
     delete c.security.ageGroup;
     c.security.emsConfirmed=!!c.security.emsConfirmed;
+    // Hospitality: green room, food, lodging, transportation, and the
+    // artist's hospitality rider - same fixed-fields-filled-in-place
+    // pattern as Security & EMS above.
+    c.hospitality=Object.assign(defaultHospitality(),c.hospitality&&typeof c.hospitality==='object'?c.hospitality:{});
+    HOSPITALITY_FIELDS.forEach(k=>c.hospitality[k]=String(c.hospitality[k]||''));
     // Crew leads (main module), shared artist fields, and the shared vendors list.
     c.leads=Object.assign(defaultLeads(),c.leads&&typeof c.leads==='object'?c.leads:{});
     // Production manager used to be one role; migrate an older card's value
@@ -393,6 +404,18 @@ function securityBlock(s){
       <label class="f" style="display:flex;align-items:center;gap:8px;padding-top:22px"><input type="checkbox" data-sf="emsConfirmed" ${sec.emsConfirmed?'checked':''} style="width:18px;height:18px;flex:none"> EMS scheduling confirmed</label>
     </div>`);
 }
+function hospitalityBlock(s){
+  const h=s.hospitality;
+  const f=(key,label,ph)=>`<label class="f wide">${label}<textarea data-hf="${key}" placeholder="${ph||''}" aria-label="${label}">${esc(h[key])}</textarea></label>`;
+  return collapsible('hospitality','Hospitality',null,`
+    <div class="fields">
+      ${f('greenRoom','Green room requirements')}
+      ${f('rider','Hospitality rider','Catering, drinks, specific brand requests, etc.')}
+      ${f('food','Food / catering')}
+      ${f('lodging','Lodging')}
+      ${f('transportation','Transportation')}
+    </div>`);
+}
 function commentBlock(c){
   const list=c.comments;
   const rows=list.map((x,i)=>`<div class="comment"><div class="cmeta"><b>${esc(x.name||x.author||'Someone')}</b><small>${new Date(x.at||Date.now()).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}</small>${myEmail&&x.author===myEmail?`<button type="button" class="x" data-act="del-comment" data-i="${i}" aria-label="Delete your comment">&times;</button>`:''}</div><p class="ctext">${esc(x.text)}</p></div>`).join('');
@@ -483,6 +506,13 @@ function buildSummarySections(c,kind){
     add(sections,'Security & EMS',[
       ...Object.keys(SECURITY_LABELS).map(k=>[SECURITY_LABELS[k],c.security[k]]),
       ['EMS scheduling confirmed',c.security.emsConfirmed?'Yes':''],
+    ]);
+    add(sections,'Hospitality',[
+      ['Green room requirements',c.hospitality.greenRoom],
+      ['Hospitality rider',c.hospitality.rider],
+      ['Food / catering',c.hospitality.food],
+      ['Lodging',c.hospitality.lodging],
+      ['Transportation',c.hospitality.transportation],
     ]);
     SECTIONS.forEach(x=>{
       const sec=c.sections[x.id];
@@ -631,7 +661,7 @@ function eventBody(s){
       <label class="f wide">Booking notes<textarea id="f-notes" data-f="notes" placeholder="Deal terms, ticketing, anything the team should know">${esc(s.notes)}</textarea></label>
     </div>
     ${o.length?`<div class="note${clash(s)?' bad':''}"><span><strong>${clash(s)?'Double-booked.':'Same room, same date:'}</strong> ${o.map(x=>esc(x.title||'Untitled event')+' ('+(x.stage==='hold'?HOLDS[x.hold]:esc(stageOf(x.stage).name))+')').join(', ')} ${clash(s)?'is also locked in for':'also has'} ${esc(roomsLabel(s.rooms))} on this date.</span></div>`:''}
-    ${rosBlock(s)}${securityBlock(s)}${waitBlock(s)}${secs}${vendorsBlock(s)}${floorplanBlock(s)}${linkBlock(s)}${filesBlock(s)}${commentBlock(s)}
+    ${rosBlock(s)}${securityBlock(s)}${hospitalityBlock(s)}${waitBlock(s)}${secs}${vendorsBlock(s)}${floorplanBlock(s)}${linkBlock(s)}${filesBlock(s)}${commentBlock(s)}
     <div class="row"><button type="button" class="btn small" data-act="print-summary">Print / download summary</button></div>
     ${footBlock('event')}`;
 }
@@ -913,6 +943,7 @@ $('#overlay').addEventListener('input',e=>{
   else if(t.dataset.i!==undefined&&t.dataset.sec)listOf(c,t.dataset.sec)[+t.dataset.i].t=t.value;
   else if(t.dataset.ros!==undefined)c.runOfShow[+t.dataset.ros][t.dataset.rosf]=t.value;
   else if(t.dataset.sf!==undefined)c.security[t.dataset.sf]=t.value;
+  else if(t.dataset.hf!==undefined)c.hospitality[t.dataset.hf]=t.value;
   else if(t.dataset.dept!==undefined&&t.dataset.deptf)c.sections[t.dataset.dept][t.dataset.deptf]=t.value;
   else if(t.dataset.lead!==undefined)c.leads[t.dataset.lead]=t.value;
   else if(t.dataset.leadout!==undefined&&t.dataset.leadoutf)c.leadsOutside[t.dataset.leadout][t.dataset.leadoutf]=t.value;

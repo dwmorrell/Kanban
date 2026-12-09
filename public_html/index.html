@@ -147,6 +147,11 @@ button,input,select,textarea{font:inherit;color:inherit}
 .dbody{overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:14px;flex:1}
 .title-in{width:100%;border:0;border-bottom:2px solid var(--line);background:none;font-family:var(--display);font-stretch:108%;font-weight:800;font-size:24px;padding:2px 0 6px;border-radius:0}
 .title-in:focus{outline:none;border-color:var(--accent)}
+.poster{position:relative;resize:vertical;overflow:hidden;min-height:80px;max-height:70vh;border-radius:10px;border:1px solid var(--line)}
+.poster img{width:100%;height:100%;object-fit:cover;display:block}
+.posterbar{position:absolute;top:8px;right:8px;display:flex;gap:6px}
+.posterbar .btn{background:rgba(255,255,255,.9)}
+.posteradd{display:flex}
 .fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
 label.f{display:flex;flex-direction:column;gap:4px;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);min-width:0}
 label.f.wide{grid-column:1/-1}
@@ -344,6 +349,14 @@ myEmail=lsGet('eb-me');
 const mapOf=k=>k==='task'?tasks:shows;
 function find(id){if(shows.has(id))return {k:'show',id,c:shows.get(id)};if(tasks.has(id))return {k:'task',id,c:tasks.get(id)};return null}
 const cur=()=>open&&open.k!=='team'?mapOf(open.k).get(open.id):null;
+// Gates every "remove this" control (checklist/ROS/vendor/waiting/file
+// rows, linked-card unlink, poster removal, whole-card delete) to admins
+// only - crew can still add and edit everything, and move a card to its
+// finished stage, just not remove data from it. Hiding the control here is
+// the UI half of this; api.php enforces the same rule server-side (see
+// enforce_no_array_shrink()'s comment there), since a hidden button alone
+// wouldn't stop a direct API call.
+const isAdmin=()=>!!me&&me.role==='admin';
 
 function toast(msg){const t=$('#toast');t.textContent=msg;t.hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>t.hidden=true,4200)}
 function parseDate(s){if(!s)return null;const p=s.split('-').map(Number);return new Date(p[0],p[1]-1,p[2])}
@@ -355,7 +368,12 @@ function listOf(c,sec){return sec==='__steps'?c.items:c.sections[sec].items}
 function defaultRunOfShow(){return ['Load-in','Soundcheck','Doors','Support set time','Headliner set time','Curfew / End','Strike'].map(label=>({label,value:''}))}
 const SECURITY_TEXT_FIELDS=['outsideSecurity','entryRequirements','riderSecurity','parkingClosures','metalDetector','staffNames','emsCompany'];
 function defaultSecurity(){const o={};SECURITY_TEXT_FIELDS.forEach(k=>o[k]='');o.emsConfirmed=false;return o}
-const LEAD_ROLES=[{id:'ld',label:'LD'},{id:'soundEngineer',label:'Sound engineer'},{id:'tourManager',label:'Tour manager'},{id:'stageManager',label:'Stage manager'},{id:'productionManager',label:'Production manager'}];
+const LEAD_ROLES=[{id:'ld',label:'LD'},{id:'soundEngineer',label:'Sound engineer'},{id:'tourManager',label:'Tour manager'},{id:'stageManager',label:'Stage manager'},{id:'houseOpeningProductionManager',label:'House opening production manager'},{id:'houseClosingEventManager',label:'House closing event manager'}];
+// Sentinel select value meaning "not house staff - filled by an outside/
+// touring person instead", picked for a LEAD_ROLES role. Can't collide
+// with a real email (no @), so it's unambiguous against the people()
+// options sharing that same <select>.
+const LEAD_OUTSIDE='__outside__';
 function defaultLeads(){const o={};LEAD_ROLES.forEach(r=>o[r.id]='');return o}
 const AGE_GROUPS=['All ages','18+','21+'];
 function normalize(k,c){
@@ -391,11 +409,36 @@ function normalize(k,c){
     c.security.emsConfirmed=!!c.security.emsConfirmed;
     // Crew leads (main module), shared artist fields, and the shared vendors list.
     c.leads=Object.assign(defaultLeads(),c.leads&&typeof c.leads==='object'?c.leads:{});
+    // Production manager used to be one role; migrate an older card's value
+    // onto the new house-opening slot before the generic LEAD_ROLES pass
+    // below (which only touches keys that still exist in LEAD_ROLES).
+    if(c.leads.productionManager&&!c.leads.houseOpeningProductionManager)c.leads.houseOpeningProductionManager=c.leads.productionManager;
+    delete c.leads.productionManager;
     LEAD_ROLES.forEach(r=>c.leads[r.id]=String(c.leads[r.id]||''));
+    // A lead role can be filled by someone outside the house team/roster
+    // entirely (e.g. a touring act's own tour manager) - selecting the
+    // LEAD_OUTSIDE sentinel in that role's dropdown reveals manual name/
+    // contact fields here instead of picking from people().
+    c.leadsOutside=c.leadsOutside&&typeof c.leadsOutside==='object'?c.leadsOutside:{};
+    LEAD_ROLES.forEach(r=>{const o=c.leadsOutside[r.id]=(c.leadsOutside[r.id]&&typeof c.leadsOutside[r.id]==='object')?c.leadsOutside[r.id]:{};o.name=String(o.name||'');o.contact=String(o.contact||'')});
     c.headliner=c.headliner||'';c.openers=c.openers||'';
     c.vendors=Array.isArray(c.vendors)?c.vendors.map(v=>({name:String((v&&v.name)||''),providing:String((v&&v.providing)||''),contact:String((v&&v.contact)||'')})):[];
+    // Event poster image: a single optional image shown at the top of the
+    // card, plus a persisted display height so a resize (drag the bottom
+    // edge, same as a textarea) survives a reload. Only ever set via the
+    // upload flow in uploadPoster(), so a malformed value here just means
+    // an older/foreign doc - fall back to no poster rather than guess.
+    c.poster=(c.poster&&typeof c.poster==='object'&&c.poster.id)?{id:String(c.poster.id),name:String(c.poster.name||'poster'),type:String(c.poster.type||''),size:Number(c.poster.size)||0}:null;
+    c.posterHeight=Number(c.posterHeight)>0?Math.round(Number(c.posterHeight)):220;
     c.sections=c.sections||{};SECTIONS.forEach(x=>{const s=c.sections[x.id]=c.sections[x.id]||{};s.notes=s.notes||'';s.items=Array.isArray(s.items)?s.items:[];
-      if(x.id!=='rider'){s.lead=s.lead||'';s.support=s.support||'';s.rental=s.rental||'';s.riderDetails=s.riderDetails||'';s.contacts=s.contacts||''}})}
+      if(x.id!=='rider'){
+        s.lead=s.lead||'';s.support=s.support||'';s.rental=s.rental||'';s.riderDetails=s.riderDetails||'';s.contacts=s.contacts||'';
+        // Marks that a specific position is being covered by an outside/
+        // touring crew member rather than house staff - separate from (and
+        // doesn't replace) the house lead/support dropdowns above.
+        if(x.id==='audio'){s.outsideA1=!!s.outsideA1;s.outsideFOH=!!s.outsideFOH;s.outsideMonitor=!!s.outsideMonitor}
+        if(x.id==='lighting'){s.vj=s.vj||'';s.vjOutside=!!s.vjOutside;s.outsideLead=!!s.outsideLead;s.outsideSupport=!!s.outsideSupport}
+      }})}
   return c}
 const openWaits=c=>c.waiting.filter(w=>!w.done);
 const waitsMe=c=>!!myEmail&&openWaits(c).some(w=>w.email===myEmail);
@@ -591,9 +634,9 @@ function collapsible(id,title,count,bodyHtml){
     <div class="secbody">${bodyHtml}</div></details>`;
 }
 function rosBlock(s){
-  const rows=s.runOfShow;
+  const rows=s.runOfShow,admin=isAdmin();
   return collapsible('ros','Run of show',null,`
-    <div class="ros">${rows.map((r,i)=>`<div class="rosrow"><input type="text" class="roslabel" data-ros="${i}" data-rosf="label" value="${esc(r.label)}" placeholder="Label" aria-label="Line item label"><input type="text" class="rosvalue" data-ros="${i}" data-rosf="value" value="${esc(r.value)}" placeholder="Fill in" aria-label="${esc(r.label)||'Value'}"><button type="button" class="x" data-act="del-ros" data-i="${i}" aria-label="Remove ${esc(r.label)||'line'}">&times;</button></div>`).join('')}</div>
+    <div class="ros">${rows.map((r,i)=>`<div class="rosrow"><input type="text" class="roslabel" data-ros="${i}" data-rosf="label" value="${esc(r.label)}" placeholder="Label" aria-label="Line item label"><input type="text" class="rosvalue" data-ros="${i}" data-rosf="value" value="${esc(r.value)}" placeholder="Fill in" aria-label="${esc(r.label)||'Value'}">${admin?`<button type="button" class="x" data-act="del-ros" data-i="${i}" aria-label="Remove ${esc(r.label)||'line'}">&times;</button>`:''}</div>`).join('')}</div>
     <div class="add"><input type="text" id="add-ros" placeholder="Add a line (e.g. Load-in) and press Enter" aria-label="Add a run of show line"></div>`);
 }
 function securityBlock(s){
@@ -620,9 +663,9 @@ function commentBlock(c){
     <p class="hint">Visible to everyone on the board. Ctrl/Cmd+Enter to post.</p>`);
 }
 function waitBlock(c){
-  const w=c.waiting;
+  const w=c.waiting,admin=isAdmin();
   return collapsible('waiting','Waiting on',openWaits(c).length,`
-    ${w.map((x,i)=>{const nm=personName(x.email);return `<div class="wait${x.done?' done':''}${!x.done&&myEmail&&x.email===myEmail?' mine':''}"><input type="checkbox" id="w-${i}" data-wait-done="${i}" ${x.done?'checked':''} aria-label="Mark as answered"><div class="wtxt"><span><span class="em">@${esc(x.email)}</span> ${esc(x.what)}</span><small>${nm!==x.email?esc(nm)+' · ':''}added ${new Date(x.at||Date.now()).toLocaleDateString('en-US',{month:'short',day:'numeric'})}${x.done?' · answered':''}</small></div><button type="button" class="x" data-act="del-wait" data-i="${i}" aria-label="Remove">&times;</button></div>`}).join('')}
+    ${w.map((x,i)=>{const nm=personName(x.email);return `<div class="wait${x.done?' done':''}${!x.done&&myEmail&&x.email===myEmail?' mine':''}"><input type="checkbox" id="w-${i}" data-wait-done="${i}" ${x.done?'checked':''} aria-label="Mark as answered"><div class="wtxt"><span><span class="em">@${esc(x.email)}</span> ${esc(x.what)}</span><small>${nm!==x.email?esc(nm)+' · ':''}added ${new Date(x.at||Date.now()).toLocaleDateString('en-US',{month:'short',day:'numeric'})}${x.done?' · answered':''}</small></div>${admin?`<button type="button" class="x" data-act="del-wait" data-i="${i}" aria-label="Remove">&times;</button>`:''}</div>`}).join('')}
     <div class="mention"><input type="text" id="wait-in" autocomplete="off" placeholder="@name@yourvenue.com what you need from them" aria-label="Who you are waiting on, and what for"><div class="sugg" id="wait-sugg" hidden></div></div>
     <p class="hint">Type @ and pick someone, then what you need. They see it under "Waiting on me"${mailOn?' and get an email':''}. Tick it when they've answered.</p>`);
 }
@@ -631,15 +674,15 @@ function linkSub(r){
   return [r.c.date?parseDate(r.c.date).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}):'Date TBD',r.c.rooms.join(', '),stageOf(r.c.stage).name].filter(Boolean).join(' · ');
 }
 function linkBlock(c){
-  const ls=liveLinks(c).map(find).sort((a,b)=>String(b.c.date||b.c.due||'').localeCompare(String(a.c.date||a.c.due||'')));
+  const ls=liveLinks(c).map(find).sort((a,b)=>String(b.c.date||b.c.due||'').localeCompare(String(a.c.date||a.c.due||''))),admin=isAdmin();
   return collapsible('links','Linked cards',ls.length,`
-    ${ls.map(r=>`<div class="lrow"><button type="button" class="lnk" data-act="go" data-go="${esc(r.id)}" style="--c:${r.k==='task'?tcol(r.c.col).c:sc(r.c.stage)}"><span class="tag">${r.k==='task'?'Task':'Event'}</span><span class="lt">${esc(r.c.title||'Untitled')}</span><small>${esc(linkSub(r))}</small></button><button type="button" class="x" data-act="unlink" data-go="${esc(r.id)}" aria-label="Unlink ${esc(r.c.title)}">&times;</button></div>`).join('')}
+    ${ls.map(r=>`<div class="lrow"><button type="button" class="lnk" data-act="go" data-go="${esc(r.id)}" style="--c:${r.k==='task'?tcol(r.c.col).c:sc(r.c.stage)}"><span class="tag">${r.k==='task'?'Task':'Event'}</span><span class="lt">${esc(r.c.title||'Untitled')}</span><small>${esc(linkSub(r))}</small></button>${admin?`<button type="button" class="x" data-act="unlink" data-go="${esc(r.id)}" aria-label="Unlink ${esc(r.c.title)}">&times;</button>`:''}</div>`).join('')}
     <div class="mention"><input type="text" id="link-in" autocomplete="off" placeholder="Search past events and tasks to link" aria-label="Search cards to link"><div class="sugg" id="link-res" hidden></div></div>
     <p class="hint">Link last year's version of an event, or the build task behind it, so its notes and files are one click away.</p>`);
 }
 function fileRow(f,i){
   const isImg=/^image\//.test(f.type||'');const ext=(f.name||'').split('.').pop().slice(0,4).toUpperCase();
-  return `<div class="file">${isImg?`<img src="/_blob/${esc(f.id)}" alt="">`:`<span class="ico">${esc(ext)}</span>`}<a href="/_blob/${esc(f.id)}" target="_blank" rel="noopener">${esc(f.name)}</a><span class="tag">${esc(f.tag||'General')}</span><small>${Math.max(1,Math.round((f.size||0)/1024))} KB</small><button type="button" class="x" data-act="del-file" data-i="${i}" aria-label="Remove ${esc(f.name)}">&times;</button></div>`;
+  return `<div class="file">${isImg?`<img src="/_blob/${esc(f.id)}" alt="">`:`<span class="ico">${esc(ext)}</span>`}<a href="/_blob/${esc(f.id)}" target="_blank" rel="noopener">${esc(f.name)}</a><span class="tag">${esc(f.tag||'General')}</span><small>${Math.max(1,Math.round((f.size||0)/1024))} KB</small>${isAdmin()?`<button type="button" class="x" data-act="del-file" data-i="${i}" aria-label="Remove ${esc(f.name)}">&times;</button>`:''}</div>`;
 }
 function filesBlock(c){
   const files=c.files.map((f,i)=>fileRow(f,i)).join('');
@@ -658,17 +701,18 @@ function floorplanBlock(c){
           :`<p class="hint">Uploads are not available right now.</p>`}`);
 }
 function vendorsBlock(c){
-  const rows=c.vendors;
+  const rows=c.vendors,admin=isAdmin();
   return collapsible('vendors','Vendors',rows.length,`
-    <div class="ros">${rows.map((v,i)=>`<div class="rosrow"><input type="text" class="roslabel" data-vendor="${i}" data-vf="name" value="${esc(v.name)}" placeholder="Vendor name" aria-label="Vendor name"><input type="text" class="rosvalue" data-vendor="${i}" data-vf="providing" value="${esc(v.providing)}" placeholder="Providing" aria-label="What they're providing"><input type="text" class="rosvalue" data-vendor="${i}" data-vf="contact" value="${esc(v.contact)}" placeholder="Contact" aria-label="Contact"><button type="button" class="x" data-act="del-vendor" data-i="${i}" aria-label="Remove ${esc(v.name)||'vendor'}">&times;</button></div>`).join('')}</div>
+    <div class="ros">${rows.map((v,i)=>`<div class="rosrow"><input type="text" class="roslabel" data-vendor="${i}" data-vf="name" value="${esc(v.name)}" placeholder="Vendor name" aria-label="Vendor name"><input type="text" class="rosvalue" data-vendor="${i}" data-vf="providing" value="${esc(v.providing)}" placeholder="Providing" aria-label="What they're providing"><input type="text" class="rosvalue" data-vendor="${i}" data-vf="contact" value="${esc(v.contact)}" placeholder="Contact" aria-label="Contact">${admin?`<button type="button" class="x" data-act="del-vendor" data-i="${i}" aria-label="Remove ${esc(v.name)||'vendor'}">&times;</button>`:''}</div>`).join('')}</div>
     <div class="add"><input type="text" id="add-vendor" placeholder="Add a vendor name and press Enter" aria-label="Add a vendor"></div>`);
 }
 function footBlock(word){
+  if(!isAdmin())return `<div class="dfoot"><span class="hint">Changes save as you go. Ask an admin to delete this ${word}.</span></div>`;
   return `<div class="dfoot">${confirmDel?`<span>Delete this ${word} and its files for good?</span><span><button type="button" class="btn small danger" data-act="del-yes">Delete ${word}</button> <button type="button" class="btn small" data-act="del-no">Keep it</button></span>`
     :`<button type="button" class="btn small danger" data-act="del-ask">Delete ${word}</button><span class="hint">Changes save as you go.</span>`}</div>`;
 }
 function checklist(sec,items,label){
-  return `${items.map((it,i)=>`<div class="item${it.d?' done':''}"><input type="checkbox" id="c-${sec}-${i}" data-sec="${sec}" data-i="${i}" ${it.d?'checked':''} aria-label="Done: ${esc(it.t)}"><input type="text" id="t-${sec}-${i}" data-sec="${sec}" data-i="${i}" value="${esc(it.t)}" aria-label="Checklist item"><button type="button" class="x" data-act="del-item" data-sec="${sec}" data-i="${i}" aria-label="Remove item">&times;</button></div>`).join('')}
+  return `${items.map((it,i)=>`<div class="item${it.d?' done':''}"><input type="checkbox" id="c-${sec}-${i}" data-sec="${sec}" data-i="${i}" ${it.d?'checked':''} aria-label="Done: ${esc(it.t)}"><input type="text" id="t-${sec}-${i}" data-sec="${sec}" data-i="${i}" value="${esc(it.t)}" aria-label="Checklist item">${isAdmin()?`<button type="button" class="x" data-act="del-item" data-sec="${sec}" data-i="${i}" aria-label="Remove item">&times;</button>`:''}</div>`).join('')}
     <div class="add"><input type="text" id="add-${sec}" data-add="${sec}" placeholder="${label}" aria-label="${label}"></div>`;
 }
 // Extra fields for a non-rider department section (lead/support techs,
@@ -679,17 +723,48 @@ function deptExtra(s,x){
   const sec=s.sections[x.id],ppl=people();
   const withExtra=email=>email&&!ppl.some(p=>p.email===email)?[...ppl,{email,name:email}]:ppl;
   const roleSel=(role,label)=>`<label class="f">${label}<select data-dept="${x.id}" data-deptf="${role}" aria-label="${x.name} ${label}"><option value="">Unassigned</option>${withExtra(sec[role]).map(p=>`<option value="${esc(p.email)}" ${p.email===sec[role]?'selected':''}>${esc(p.name||p.email)}</option>`).join('')}</select></label>`;
+  // Outside-tech checkboxes: a specific position being covered by an
+  // outside/touring crew member instead of (not replacing) house staff
+  // above. Audio and Lighting each have their own set; Staging and Deco
+  // don't get any extra fields beyond the common block below.
+  const chk=(role,label)=>`<label class="roomchk"><input type="checkbox" data-dept="${x.id}" data-deptf="${role}" ${sec[role]?'checked':''}> ${label}</label>`;
+  let extra='';
+  if(x.id==='audio'){
+    extra=`<div class="roomset" style="padding-top:2px">${chk('outsideA1','Outside A1')}${chk('outsideFOH','Outside FOH')}${chk('outsideMonitor','Outside Monitor')}</div>`;
+  }else if(x.id==='lighting'){
+    extra=`<div class="fields" style="margin-top:4px"><label class="f wide">VJ<input type="text" data-dept="${x.id}" data-deptf="vj" value="${esc(sec.vj)}" placeholder="VJ name or info"></label></div>
+      <div class="roomset" style="padding-top:2px">${chk('vjOutside','VJ is outside/non-house')}${chk('outsideLead','Outside Lead')}${chk('outsideSupport','Outside Support')}</div>`;
+  }
   return `<div class="fields" style="margin-top:4px">
       ${roleSel('lead','Lead tech')}${roleSel('support','Support tech')}
       <label class="f wide">Rental requirements<textarea data-dept="${x.id}" data-deptf="rental" aria-label="${x.name} rental requirements">${esc(sec.rental)}</textarea></label>
       <label class="f wide">Tech rider details<textarea data-dept="${x.id}" data-deptf="riderDetails" aria-label="${x.name} tech rider details">${esc(sec.riderDetails)}</textarea></label>
       <label class="f wide">Contacts<textarea data-dept="${x.id}" data-deptf="contacts" aria-label="${x.name} contacts">${esc(sec.contacts)}</textarea></label>
-    </div>`;
+    </div>${extra}`;
+}
+// A single poster image at the top of the card. The container uses the
+// browser's native CSS resize handle (same vertical-drag affordance as
+// this app's textareas) rather than a custom drag implementation; a
+// ResizeObserver set up in renderDrawer() persists the resulting height.
+function posterBlock(s){
+  const canUp=!!(assets&&db);
+  if(s.poster){
+    return `<div class="poster" style="height:${s.posterHeight}px"><img src="/_blob/${esc(s.poster.id)}" alt="Event poster"><div class="posterbar">${canUp?`<button type="button" class="btn small" data-act="pick-poster">Replace</button>`:''}${isAdmin()?`<button type="button" class="x" data-act="del-poster" aria-label="Remove poster">&times;</button>`:''}</div></div>
+      ${canUp?'<input type="file" id="up-poster" hidden accept="image/png,image/jpeg,image/gif,image/webp">':''}`;
+  }
+  return canUp?`<div class="posteradd"><button type="button" class="btn small" data-act="pick-poster">+ Add event poster image</button></div><input type="file" id="up-poster" hidden accept="image/png,image/jpeg,image/gif,image/webp">`:'';
 }
 function eventBody(s){
   const ppl=people();
   const withExtra=email=>email&&!ppl.some(p=>p.email===email)?[...ppl,{email,name:email}]:ppl;
-  const leadSel=(role,label)=>`<label class="f">${label}<select data-lead="${role}" aria-label="${label}"><option value="">Unassigned</option>${withExtra(s.leads[role]).map(p=>`<option value="${esc(p.email)}" ${p.email===s.leads[role]?'selected':''}>${esc(p.name||p.email)}</option>`).join('')}</select></label>`;
+  const leadSel=(role,label)=>{
+    const val=s.leads[role],isOutside=val===LEAD_OUTSIDE;
+    const list=(val&&!isOutside)?withExtra(val):ppl;
+    const sel=`<label class="f">${label}<select data-lead="${role}" aria-label="${label}"><option value="">Unassigned</option><option value="${LEAD_OUTSIDE}" ${isOutside?'selected':''}>Outside / touring</option>${list.map(p=>`<option value="${esc(p.email)}" ${p.email===val?'selected':''}>${esc(p.name||p.email)}</option>`).join('')}</select></label>`;
+    if(!isOutside)return sel;
+    const o=s.leadsOutside[role];
+    return sel+`<label class="f">${label} name<input type="text" data-leadout="${role}" data-leadoutf="name" value="${esc(o.name)}" placeholder="Name" aria-label="${label} name"></label><label class="f">${label} contact<input type="text" data-leadout="${role}" data-leadoutf="contact" value="${esc(o.contact)}" placeholder="Phone or email" aria-label="${label} contact"></label>`;
+  };
   const secs=SECTIONS.map(x=>{const c=s.sections[x.id],p=prog(s,x.id);
     return `<details class="sec${p.total&&p.done===p.total?' full':''}" data-secid="${x.id}" ${openSecs.has(x.id)?'open':''}>
       <summary><span class="abbr">${x.abbr}</span><strong>${x.name}</strong><span class="count">${p.done}/${p.total}</span></summary>
@@ -697,7 +772,7 @@ function eventBody(s){
         <div class="sublabel">${x.id==='rider'?'Rider notes and conflicts':x.name+' requirements and notes'}</div>
         <textarea id="n-${x.id}" data-sec="${x.id}" data-k="notes" aria-label="${esc(x.name)} notes">${esc(c.notes)}</textarea>${deptExtra(s,x)}</div></details>`}).join('');
   const o=others(s);
-  return `<input class="title-in" id="f-title" data-f="title" value="${esc(s.title)}" placeholder="Artist or event name" aria-label="Artist or event name">
+  return `${posterBlock(s)}<input class="title-in" id="f-title" data-f="title" value="${esc(s.title)}" placeholder="Artist or event name" aria-label="Artist or event name">
     <div class="fields">
       <label class="f">Stage<select id="f-stage" data-f="stage">${STAGES.map(x=>`<option value="${x.id}" ${x.id===stageOf(s.stage).id?'selected':''}>${esc(x.name)}</option>`).join('')}</select></label>
       <div class="f wide"><span class="sublabel" style="margin-top:0">Rooms (pick any that apply)</span>
@@ -789,6 +864,18 @@ function renderDrawer(){
   ov.innerHTML=`<div class="scrim" data-act="close"></div><aside class="drawer" role="dialog" aria-modal="true" aria-label="Card details">${head}<div class="dbody">${body}</div></aside>`;
   ov.querySelector('.dbody').scrollTop=st;
   if(keep){const el=document.getElementById(keep);if(el)el.focus()}
+  // Persists a drag-resize of the poster image (native CSS resize handle,
+  // same as a textarea's) back onto the card. The element is replaced
+  // wholesale on every re-render, so this has to be re-attached each time;
+  // the old observer's target is gone from the DOM by then and it stops
+  // firing on its own.
+  const posterEl=ov.querySelector('.poster');
+  if(posterEl&&typeof ResizeObserver!=='undefined'){
+    new ResizeObserver(()=>{
+      const c=cur();if(!c)return;const h=Math.round(posterEl.getBoundingClientRect().height);
+      if(h>0&&h!==c.posterHeight){c.posterHeight=h;save(open.k,open.id)}
+    }).observe(posterEl);
+  }
   syncHash();
 }
 function syncHash(){const want=open&&open.k!=='team'?'#card-'+encodeURIComponent(open.id):'';if(location.hash!==want){try{history.replaceState(null,'',want||location.pathname+location.search)}catch(e){}}}
@@ -933,6 +1020,8 @@ document.addEventListener('click',async e=>{
     if(a==='del-yes'){const k=open.k,id=open.id;closeDrawer();await removeCard(k,id);return renderMain()}
     if(a==='pick'){return $('#up-file').click()}
     if(a==='pick-floorplan'){return $('#up-floorplan').click()}
+    if(a==='pick-poster'){return $('#up-poster').click()}
+    if(a==='del-poster'){const old=c.poster;c.poster=null;redraw();if(assets&&old){try{await assets.delete(old.id)}catch(err){}}return}
     if(a==='del-file'){const f=c.files.splice(+act.dataset.i,1)[0];redraw();if(assets&&f){try{await assets.delete(f.id)}catch(err){}}return}
   }
   const nd=e.target.closest('[data-newdate]');if(nd)return newCard('show',nd.dataset.newdate);
@@ -959,6 +1048,7 @@ $('#overlay').addEventListener('input',e=>{
   else if(t.dataset.sf!==undefined)c.security[t.dataset.sf]=t.value;
   else if(t.dataset.dept!==undefined&&t.dataset.deptf)c.sections[t.dataset.dept][t.dataset.deptf]=t.value;
   else if(t.dataset.lead!==undefined)c.leads[t.dataset.lead]=t.value;
+  else if(t.dataset.leadout!==undefined&&t.dataset.leadoutf)c.leadsOutside[t.dataset.leadout][t.dataset.leadoutf]=t.value;
   else if(t.dataset.vendor!==undefined&&t.dataset.vf)c.vendors[+t.dataset.vendor][t.dataset.vf]=t.value;
   else return;
   save(open.k,open.id);renderMain();
@@ -973,8 +1063,10 @@ $('#overlay').addEventListener('change',async e=>{
   if(t.type==='checkbox'&&t.dataset.sec){listOf(c,t.dataset.sec)[+t.dataset.i].d=t.checked;save(open.k,open.id);renderMain();renderDrawer();return}
   if(t.type==='checkbox'&&t.dataset.roomPick!==undefined){const r=t.dataset.roomPick;if(t.checked){if(!c.rooms.includes(r))c.rooms.push(r)}else c.rooms=c.rooms.filter(x=>x!==r);save(open.k,open.id);renderMain();renderDrawer();return}
   if(t.type==='checkbox'&&t.dataset.sf!==undefined){c.security[t.dataset.sf]=t.checked;save(open.k,open.id);return}
+  if(t.type==='checkbox'&&t.dataset.dept!==undefined&&t.dataset.deptf){c.sections[t.dataset.dept][t.dataset.deptf]=t.checked;save(open.k,open.id);return}
   if(t.id==='up-file'&&assets){const tag=$('#up-tag').value,list=[...t.files];t.value='';await doUpload(list,tag)}
   if(t.id==='up-floorplan'&&assets){const list=[...t.files];t.value='';await doUpload(list,'Floorplan')}
+  if(t.id==='up-poster'&&assets){const f=t.files[0];t.value='';if(f)await uploadPoster(f)}
 });
 async function doUpload(list,tag){
   if(!assets||!open)return;const k=open.k,id=open.id;
@@ -986,6 +1078,23 @@ async function doUpload(list,tag){
       cc.files.push({id:r.id,name:f.name,type:r.contentType,size:r.sizeBytes,tag});save(k,id);toast('Uploaded '+f.name);renderMain();if(open&&open.id===id)renderDrawer()}
     catch(err){const code=err&&err.code;toast(code==='too_large'?f.name+' is over the 20 MB limit.':code==='quota_or_state'?'Storage for this board is full. Remove some files first.':code==='unsupported_type'?f.name+" isn't a file type this board can store.":'Could not upload '+f.name+'. Try again.')}
   }
+}
+// A single poster image, stored separately from the general files list,
+// not an array - uploading a new one always replaces (not adds to) the
+// old one. Anyone can upload/replace; only an admin can clear it outright
+// (see del-poster's click handler and api.php's matching server-side rule).
+async function uploadPoster(file){
+  if(!assets||!open)return;const k=open.k,id=open.id;
+  const ext=file.name.split('.').pop().toLowerCase(),type=TYPES[ext];
+  if(!type||!type.startsWith('image/')){toast('Poster images must be PNG, JPG, GIF or WebP.');return}
+  toast('Uploading poster…');
+  try{
+    const r=await assets.upload(file,{type});const cc=mapOf(k).get(id);if(!cc)return;
+    const old=cc.poster;
+    cc.poster={id:r.id,name:file.name,type:r.contentType,size:r.sizeBytes};
+    save(k,id);toast('Poster updated');renderMain();if(open&&open.id===id)renderDrawer();
+    if(old)try{await assets.delete(old.id)}catch(e){}
+  }catch(err){const code=err&&err.code;toast(code==='too_large'?'That image is over the 20 MB limit.':code==='quota_or_state'?'Storage for this board is full. Remove some files first.':'Could not upload the poster. Try again.')}
 }
 async function adminAct(a,uid){
   const val=id=>{const el=document.getElementById(id);return el?el.value:''};

@@ -49,6 +49,81 @@ function check_doc_path(string $col, string $id): void
     }
 }
 
+/**
+ * For non-admin edits: refuses an update where any array anywhere in the
+ * doc got shorter compared to $before - the generic shape of "something
+ * was removed" for this app's schema (checklist items, run-of-show lines,
+ * vendor rows, waiting-on entries, file/linked-card ids: every one of
+ * these is a plain JSON array with no reliable per-element identity to
+ * match against, so a length check is the robust option rather than
+ * trying to track which specific element went missing). Also blocks
+ * clearing an existing poster image to null - crew can replace it, but
+ * only an admin can remove it outright. Admins are exempt; a brand new
+ * doc ($before === null, i.e. card creation) has nothing to compare
+ * against and is always allowed, matching the UI (anyone can create a
+ * card and move it to its finished stage - only deleting data is locked
+ * down).
+ *
+ * The matching client-side half of this (hiding every delete-type button
+ * for non-admins) is in index.html's isAdmin()/checklist()/rosBlock() etc.
+ * - that's the UX, this is the actual security boundary, since a hidden
+ * button alone wouldn't stop a direct API call.
+ *
+ * @throws ApiError 403 forbidden
+ */
+function enforce_no_array_shrink(mixed $before, mixed $after, bool $isAdmin): void
+{
+    if ($isAdmin || !is_array($before)) {
+        return;
+    }
+    if (isset($before['poster']) && $before['poster'] !== null
+        && (!is_array($after) || !isset($after['poster']) || $after['poster'] === null)) {
+        throw new ApiError(403, 'forbidden', 'Only an admin can remove the poster image.');
+    }
+    check_no_array_shrink($before, $after);
+}
+
+/**
+ * Recursive half of enforce_no_array_shrink(). Elements are compared
+ * pairwise by index up to $before's original length - safe here because
+ * every "add" in this app's UI appends at the end and every "remove"
+ * splices a single index out, so a shrink always shows up as a length
+ * decrease, never as same-length-but-reordered. A UI that inserted into
+ * the middle of one of these arrays would need a different check than
+ * this one.
+ *
+ * @throws ApiError 403 forbidden
+ */
+function check_no_array_shrink(mixed $before, mixed $after): void
+{
+    if (!is_array($before)) {
+        return;
+    }
+    if (array_is_list($before)) {
+        if (!is_array($after) || !array_is_list($after) || count($after) < count($before)) {
+            throw new ApiError(403, 'forbidden', 'Only an admin can remove items from a card.');
+        }
+        foreach ($before as $i => $v) {
+            check_no_array_shrink($v, $after[$i] ?? null);
+        }
+        return;
+    }
+    // Object-shaped (string-keyed): every key present in $before must
+    // still be present in $after. A key silently dropped from the request
+    // body is just as effective a deletion as shrinking an array would be
+    // - e.g. omitting "vendors" entirely rather than sending it with fewer
+    // entries - so it has to be rejected the same way, not skipped.
+    if (!is_array($after)) {
+        throw new ApiError(403, 'forbidden', 'Only an admin can remove items from a card.');
+    }
+    foreach ($before as $k => $v) {
+        if (!array_key_exists($k, $after)) {
+            throw new ApiError(403, 'forbidden', 'Only an admin can remove items from a card.');
+        }
+        check_no_array_shrink($v, $after[$k]);
+    }
+}
+
 /** Public user list for API responses, same shape as server.js's userPayload(). */
 function user_payload(): array
 {
@@ -102,19 +177,21 @@ $router->add('PUT', '/api/docs/:col/:id', function (array $params, ?array $user)
     check_doc_path($col, $id);
     $json = read_json_doc(600 * 1024);
     // Read in assoc mode here (not decode_doc_data()'s object mode): this is
-    // only for reading a few known fields (title/waiting/assignee/etc.) in
-    // notify_changes() below, never re-serialized whole. See lib/http.php's
-    // file header on why that distinction matters.
+    // only for reading a few known fields (title/waiting/assignee/etc.) for
+    // notify_changes() below, and for enforce_no_array_shrink()'s diff,
+    // never re-serialized whole. See lib/http.php's file header on why
+    // that distinction matters.
     $beforeRaw = Q::getDoc($col, $id);
     $before = $beforeRaw !== null ? json_decode($beforeRaw, true) : null;
+    $after = json_decode($json, true);
+    if ($col !== 'config' && is_array($after)) {
+        enforce_no_array_shrink($before, $after, ($user['role'] ?? '') === 'admin');
+    }
     Q::putDoc($col, $id, $json, now_ms(), $user['id']);
     send_json(200, ['ok' => true]);
     finish_response();
-    if ($col !== 'config') {
-        $after = json_decode($json, true);
-        if (is_array($after)) {
-            notify_changes($col, $id, is_array($before) ? $before : null, $after, $user);
-        }
+    if ($col !== 'config' && is_array($after)) {
+        notify_changes($col, $id, is_array($before) ? $before : null, $after, $user);
     }
 }, 'user');
 
@@ -122,7 +199,7 @@ $router->add('DELETE', '/api/docs/:col/:id', function (array $params, ?array $us
     check_doc_path($params['col'], $params['id']);
     Q::delDoc($params['col'], $params['id'], now_ms(), $user['id']);
     send_json(200, ['ok' => true]);
-}, 'user');
+}, 'admin');
 
 $router->add('GET', '/api/changes', function (array $params, ?array $user): void {
     // `since` is a seq cursor (from /api/state's or a previous /api/changes
@@ -360,6 +437,17 @@ $router->add('DELETE', '/api/files/:id', function (array $params, ?array $user):
         throw new ApiError(400, 'invalid_request', 'Invalid file id.');
     }
     $f = Q::getFile($id);
+    // Only the uploader or an admin can delete a given blob - this
+    // endpoint has no idea which card (if any) references the id, so
+    // without this check any signed-in user could delete any other
+    // user's file out from under a card's files/poster reference,
+    // sidestepping the admin-only-delete rule on the doc itself (that
+    // rule blocks removing the *reference*, but not the underlying blob).
+    // Still 'user'-level (not admin-level) so a non-admin replacing their
+    // own poster can clean up the blob it's replacing.
+    if ($f !== null && $f['user_id'] !== $user['id'] && $user['role'] !== 'admin') {
+        throw new ApiError(403, 'forbidden', 'Only the person who uploaded this file, or an admin, can remove it.');
+    }
     if ($f !== null) {
         Q::delFile($id);
         @unlink(upload_dir() . '/' . $id);

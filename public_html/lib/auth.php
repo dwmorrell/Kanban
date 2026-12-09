@@ -3,8 +3,8 @@
  * Sessions, password hashing, and rate limiting for Event Board.
  *
  * Mirrors the session/password/rate-limit logic from the original Node
- * server.js (archive/node-event-board), with the behavioral changes already
- * decided in docs/PHP_REWRITE_PLAN.md:
+ * server.js (archive/node-event-board), with these behavioral changes
+ * (forced by the move to plain shared PHP hosting):
  *
  *  - password_hash()/password_verify() (PASSWORD_DEFAULT: bcrypt today,
  *    transparently upgrades to argon2id if a future PHP version changes the

@@ -1,11 +1,11 @@
 // Google Apps Script - read-only Work Order sheet reader.
 //
-// This is NOT run by Node; it is not part of the npm project at all. It's a
-// reference copy of a script you paste into a *standalone* Apps Script
-// project (script.google.com -> New project), which you then deploy as a
-// Web App. The server polls that Web App's URL instead of calling Google's
-// Sheets API directly, so there is no Google Cloud project, no service
-// account, and no billing involved anywhere in this path.
+// This does not run on the board's own server at all — it's a reference
+// copy of a script you paste into a *standalone* Apps Script project
+// (script.google.com -> New project), which you then deploy as a Web App.
+// The board polls that Web App's URL instead of calling Google's Sheets API
+// directly, so there is no Google Cloud project, no service account, and no
+// billing involved anywhere in this path.
 //
 // This script only ever calls read methods (getRange/getDisplayValues). It
 // has no call to setValue, appendRow, setValues, deleteRow, or anything else
@@ -16,11 +16,11 @@
 //   2. script.google.com -> New project -> paste this file's contents.
 //   3. Deploy -> New deployment -> Web app -> Execute as: Me,
 //      Who has access: Anyone -> Deploy. Copy the Web app URL.
-//   4. Put that URL and SECRET into .env as WORKORDER_APPS_SCRIPT_URL and
-//      WORKORDER_APPS_SCRIPT_TOKEN.
+//   4. Put that URL and SECRET into config.php as WORKORDER_APPS_SCRIPT_URL
+//      and WORKORDER_APPS_SCRIPT_TOKEN.
 
 const SHEET_ID = 'PASTE_THE_SPREADSHEET_ID_HERE';
-const SECRET = 'PASTE_A_LONG_RANDOM_SECRET_HERE'; // must match WORKORDER_APPS_SCRIPT_TOKEN in .env
+const SECRET = 'PASTE_A_LONG_RANDOM_SECRET_HERE'; // must match WORKORDER_APPS_SCRIPT_TOKEN in config.php
 const DEFAULT_SHEET_NAME = 'Sheet2';
 const DEFAULT_RANGE = 'A1:K5000';
 

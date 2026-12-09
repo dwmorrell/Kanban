@@ -1,11 +1,12 @@
 <?php
 /**
  * Email alerts, via PHP's built-in mail() rather than configuring SMTP by
- * hand (see docs/PHP_REWRITE_PLAN.md — cPanel wires mail() up out of the
- * box, and this keeps the port at zero third-party dependencies). Off
- * unless MAIL_ENABLED is defined truthy in config.php (item 8).
- *
- * Ports server.js's mailer()/sendMail()/skipMail()/notifyChanges() 1:1.
+ * hand — cPanel wires mail() up out of the box, and this keeps the app at
+ * zero third-party dependencies. The general @ mention/assignment alerts
+ * (send_mail()) are off unless MAIL_ENABLED is defined truthy in
+ * config.php; the feedback link (send_mail_unconditional()) always
+ * attempts to send regardless, since it's a fixed, deliberately-configured
+ * destination, not the opt-in per-user notification system.
  */
 declare(strict_types=1);
 
@@ -21,20 +22,30 @@ function mail_from(): string
     return defined('MAIL_FROM') ? MAIL_FROM : 'Event Board <no-reply@localhost>';
 }
 
-/** @throws RuntimeException if mail() itself reports failure. */
+/**
+ * Raw mail() call shared by send_mail()/send_mail_unconditional() — not
+ * gated on mail_enabled() itself, callers decide that.
+ * @throws RuntimeException if mail() itself reports failure.
+ */
+function send_mail_unconditional(string $to, string $subject, string $text): bool
+{
+    $headers = 'From: ' . mail_from() . "\r\n" . "Content-Type: text/plain; charset=utf-8\r\n";
+    // mail()'s return value only means "handed off to the local MTA" — not a
+    // delivery guarantee — but it's good enough to report "the request
+    // didn't fail outright".
+    if (!mail($to, $subject, $text, $headers)) {
+        throw new RuntimeException('mail() reported failure.');
+    }
+    return true;
+}
+
+/** Gated on MAIL_ENABLED — the general @ mention/assignment alert path. */
 function send_mail(string $to, string $subject, string $text): bool
 {
     if (!mail_enabled()) {
         return false;
     }
-    $headers = 'From: ' . mail_from() . "\r\n" . "Content-Type: text/plain; charset=utf-8\r\n";
-    // mail()'s return value only means "handed off to the local MTA", same
-    // caveat server.js's nodemailer call has (success here isn't a delivery
-    // guarantee) — good enough to report "the request didn't fail outright".
-    if (!mail($to, $subject, $text, $headers)) {
-        throw new RuntimeException('mail() reported failure.');
-    }
-    return true;
+    return send_mail_unconditional($to, $subject, $text);
 }
 
 function skip_mail(string $email, array $actor): bool

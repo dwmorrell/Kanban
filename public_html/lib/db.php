@@ -60,6 +60,26 @@ function db(): PDO
     return $pdo;
 }
 
+/**
+ * Adds $column to $table if it isn't already there. Needed because
+ * `CREATE TABLE IF NOT EXISTS` (used throughout this function) is a no-op
+ * against a table that was already created by an earlier deploy - it
+ * can't retroactively add a column a newer version of this app needs.
+ * Checks information_schema rather than relying on MySQL 8's
+ * `ADD COLUMN IF NOT EXISTS` syntax, since some shared hosts still run
+ * MariaDB/5.7 without it.
+ */
+function ensure_column(PDO $pdo, string $table, string $column, string $definition): void
+{
+    $stmt = $pdo->prepare(
+        'SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?'
+    );
+    $stmt->execute([$table, $column]);
+    if ((int) $stmt->fetchColumn() === 0) {
+        $pdo->exec("ALTER TABLE `$table` ADD COLUMN `$column` $definition");
+    }
+}
+
 function ensure_schema(PDO $pdo): void
 {
     $pdo->exec('
@@ -69,9 +89,18 @@ function ensure_schema(PDO $pdo): void
             name VARCHAR(80) NOT NULL DEFAULT \'\',
             role VARCHAR(20) NOT NULL DEFAULT \'member\',
             pass VARCHAR(255) NOT NULL,
-            created BIGINT NOT NULL
+            created BIGINT NOT NULL,
+            notify_email TINYINT(1) NOT NULL DEFAULT 1
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     ');
+    // Covers accounts created before notify_email existed - CREATE TABLE
+    // IF NOT EXISTS above is a no-op against the live users table, so the
+    // column has to be added here explicitly. Defaults to on (opt-out, not
+    // opt-in): email alerts are already off board-wide until MAIL_ENABLED
+    // is set, so this is a secondary gate on top of that, not the primary
+    // one - someone who never thinks about this setting should still get
+    // mentioned-in-a-card emails once mail is turned on at all.
+    ensure_column($pdo, 'users', 'notify_email', 'TINYINT(1) NOT NULL DEFAULT 1');
     $pdo->exec('
         CREATE TABLE IF NOT EXISTS sessions (
             token_hash CHAR(64) NOT NULL PRIMARY KEY,
@@ -194,6 +223,11 @@ final class Q
     public static function setUserRole(string $role, string $id): void
     {
         self::run('UPDATE users SET role = ? WHERE id = ?', [$role, $id]);
+    }
+
+    public static function setUserNotify(bool $notify, string $id): void
+    {
+        self::run('UPDATE users SET notify_email = ? WHERE id = ?', [$notify ? 1 : 0, $id]);
     }
 
     public static function setUserPass(string $pass, string $id): void

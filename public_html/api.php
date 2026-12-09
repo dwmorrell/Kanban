@@ -108,16 +108,19 @@ function check_no_array_shrink(mixed $before, mixed $after): void
         }
         return;
     }
-    // Object-shaped (string-keyed) - recurse into matching keys only; a
-    // missing object key entirely is a different kind of change, not an
-    // array-item removal, and isn't this function's concern.
+    // Object-shaped (string-keyed): every key present in $before must
+    // still be present in $after. A key silently dropped from the request
+    // body is just as effective a deletion as shrinking an array would be
+    // - e.g. omitting "vendors" entirely rather than sending it with fewer
+    // entries - so it has to be rejected the same way, not skipped.
     if (!is_array($after)) {
-        return;
+        throw new ApiError(403, 'forbidden', 'Only an admin can remove items from a card.');
     }
     foreach ($before as $k => $v) {
-        if (array_key_exists($k, $after)) {
-            check_no_array_shrink($v, $after[$k]);
+        if (!array_key_exists($k, $after)) {
+            throw new ApiError(403, 'forbidden', 'Only an admin can remove items from a card.');
         }
+        check_no_array_shrink($v, $after[$k]);
     }
 }
 
@@ -431,6 +434,17 @@ $router->add('DELETE', '/api/files/:id', function (array $params, ?array $user):
         throw new ApiError(400, 'invalid_request', 'Invalid file id.');
     }
     $f = Q::getFile($id);
+    // Only the uploader or an admin can delete a given blob - this
+    // endpoint has no idea which card (if any) references the id, so
+    // without this check any signed-in user could delete any other
+    // user's file out from under a card's files/poster reference,
+    // sidestepping the admin-only-delete rule on the doc itself (that
+    // rule blocks removing the *reference*, but not the underlying blob).
+    // Still 'user'-level (not admin-level) so a non-admin replacing their
+    // own poster can clean up the blob it's replacing.
+    if ($f !== null && $f['user_id'] !== $user['id'] && $user['role'] !== 'admin') {
+        throw new ApiError(403, 'forbidden', 'Only the person who uploaded this file, or an admin, can remove it.');
+    }
     if ($f !== null) {
         Q::delFile($id);
         @unlink(upload_dir() . '/' . $id);

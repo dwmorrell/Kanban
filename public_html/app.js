@@ -445,6 +445,110 @@ function vendorsBlock(c){
     <div class="ros">${rows.map((v,i)=>`<div class="rosrow"><input type="text" class="roslabel" data-vendor="${i}" data-vf="name" value="${esc(v.name)}" placeholder="Vendor name" aria-label="Vendor name"><input type="text" class="rosvalue" data-vendor="${i}" data-vf="providing" value="${esc(v.providing)}" placeholder="Providing" aria-label="What they're providing"><input type="text" class="rosvalue" data-vendor="${i}" data-vf="contact" value="${esc(v.contact)}" placeholder="Contact" aria-label="Contact">${admin?`<button type="button" class="x" data-act="del-vendor" data-i="${i}" aria-label="Remove ${esc(v.name)||'vendor'}">&times;</button>`:''}</div>`).join('')}</div>
     <div class="add"><input type="text" id="add-vendor" placeholder="Add a vendor name and press Enter" aria-label="Add a vendor"></div>`);
 }
+const SECURITY_LABELS={outsideSecurity:'Outside security requests',entryRequirements:'Venue entry requirements',riderSecurity:'Rider security requests',parkingClosures:'Street parking / bus closures',metalDetector:'Metal detector requirements',staffNames:'Security staff working this event',emsCompany:'EMS company'};
+// Builds {title, sections:[{title,rows:[[label,value],...]}]} for the
+// printable summary - only fields that actually have something in them
+// (every row here is pre-filtered to non-empty) show up, so a mostly-
+// empty card produces a short, honest summary rather than a form full of
+// blanks. Internal/operational stuff (Waiting on, Linked cards, Comments)
+// is deliberately left out - this is meant to go to someone outside the
+// day-to-day board, not read like the app itself.
+function buildSummarySections(c,kind){
+  const add=(sections,title,pairs)=>{
+    const rows=pairs.filter(([,v])=>v!=null&&String(v).trim()!=='');
+    if(rows.length)sections.push({title,rows});
+  };
+  const sections=[];
+  if(kind==='show'){
+    const d=c.date?parseDate(c.date):null;
+    add(sections,'Event',[
+      ['Date',d?d.toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric',year:'numeric'}):''],
+      ['Doors',c.doors?fmtTime(c.doors):''],
+      ['Rooms',c.rooms&&c.rooms.length?roomsLabel(c.rooms):''],
+      ['Status',stageOf(c.stage).name],
+      ['Ages allowed',c.ageGroup],
+      ['Headliner',c.headliner],
+      ['Opening artists',c.openers],
+      ['Agent / contact',c.contact],
+      ['Booking notes',c.notes],
+    ]);
+    add(sections,'Crew',LEAD_ROLES.map(r=>{
+      const v=c.leads[r.id];
+      if(!v)return [r.label,''];
+      if(v===LEAD_OUTSIDE){const o=c.leadsOutside[r.id];return [r.label,[o.name,o.contact].filter(Boolean).join(' - ')||'Outside / touring']}
+      return [r.label,personName(v)];
+    }));
+    const rosRows=c.runOfShow.filter(r=>r.value&&r.value.trim()).map(r=>[r.label||'Line item',r.value]);
+    if(rosRows.length)sections.push({title:'Run of show',rows:rosRows});
+    add(sections,'Security & EMS',[
+      ...Object.keys(SECURITY_LABELS).map(k=>[SECURITY_LABELS[k],c.security[k]]),
+      ['EMS scheduling confirmed',c.security.emsConfirmed?'Yes':''],
+    ]);
+    SECTIONS.forEach(x=>{
+      const sec=c.sections[x.id];
+      const rows=[];
+      sec.items.forEach(it=>rows.push([it.d?'✓ Done':'○ Open',it.t]));
+      if(sec.lead)rows.push(['Lead tech',personName(sec.lead)]);
+      if(sec.support)rows.push(['Support tech',personName(sec.support)]);
+      if(x.id==='audio'){
+        const outside=[sec.outsideA1&&'A1',sec.outsideFOH&&'FOH',sec.outsideMonitor&&'Monitor'].filter(Boolean);
+        if(outside.length)rows.push(['Outside/touring crew',outside.join(', ')]);
+      }
+      if(x.id==='lighting'){
+        if(sec.vj)rows.push(['VJ',sec.vj+(sec.vjOutside?' (outside/non-house)':'')]);
+        const outside=[sec.outsideLead&&'Lead',sec.outsideSupport&&'Support'].filter(Boolean);
+        if(outside.length)rows.push(['Outside/touring crew',outside.join(', ')]);
+      }
+      if(sec.rental)rows.push(['Rental requirements',sec.rental]);
+      if(sec.riderDetails)rows.push(['Tech rider details',sec.riderDetails]);
+      if(sec.contacts)rows.push(['Contacts',sec.contacts]);
+      if(sec.notes)rows.push(['Notes',sec.notes]);
+      if(rows.length)sections.push({title:x.name,rows});
+    });
+    if(c.vendors.length)sections.push({title:'Vendors',rows:c.vendors.filter(v=>v.name).map(v=>[v.name,[v.providing,v.contact].filter(Boolean).join(' · ')])});
+    if(c.files.length)sections.push({title:'Attached documents',rows:[['Files',c.files.map(f=>f.name).join(', ')]]});
+  }else{
+    add(sections,'Task',[
+      ['Status',tcol(c.col).name],
+      ['Assigned to',c.assignee?personName(c.assignee):''],
+      ['Due',c.due?fmtDate(c.due):''],
+      ['Room',c.room],
+      ['Notes',c.notes],
+    ]);
+    if(c.items.length)sections.push({title:'Steps',rows:c.items.map(it=>[it.d?'✓ Done':'○ Open',it.t])});
+    if(c.files.length)sections.push({title:'Attached documents',rows:[['Files',c.files.map(f=>f.name).join(', ')]]});
+  }
+  return sections;
+}
+function summaryDocument(c,kind){
+  const title=c.title||(kind==='show'?'Untitled event':'Untitled task');
+  const sections=buildSummarySections(c,kind);
+  const body=sections.map(s=>`<section><h2>${esc(s.title)}</h2><table>${s.rows.map(([l,v])=>`<tr><th>${esc(l)}</th><td>${esc(v).replace(/\n/g,'<br>')}</td></tr>`).join('')}</table></section>`).join('');
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)} — summary</title><style>
+    body{font-family:Georgia,'Times New Roman',serif;color:#1a1a1a;max-width:720px;margin:40px auto;padding:0 20px;line-height:1.5}
+    h1{font-family:Arial,sans-serif;font-size:26px;margin:0 0 4px}
+    .sub{color:#555;font-size:13px;margin:0 0 28px}
+    h2{font-family:Arial,sans-serif;font-size:15px;text-transform:uppercase;letter-spacing:.04em;color:#444;border-bottom:1px solid #ccc;padding-bottom:4px;margin:26px 0 8px}
+    section:first-of-type h2{margin-top:0}
+    table{width:100%;border-collapse:collapse}
+    tr{border-bottom:1px solid #eee}
+    th{text-align:left;font-weight:600;vertical-align:top;width:34%;padding:6px 14px 6px 0;font-size:13px}
+    td{padding:6px 0;font-size:14px}
+    .noprint{margin:28px 0 0}
+    @media print{.noprint{display:none}}
+  </style></head><body>
+    <h1>${esc(title)}</h1>
+    <p class="sub">Event Board summary &middot; generated ${new Date().toLocaleString('en-US',{dateStyle:'medium',timeStyle:'short'})}</p>
+    ${body||'<p>Nothing filled in on this card yet.</p>'}
+    <p class="noprint"><button onclick="print()" style="font:inherit;padding:8px 16px;cursor:pointer">Print / save as PDF</button></p>
+  </body></html>`;
+}
+function printSummary(c,kind){
+  const win=window.open('','_blank');
+  if(!win){toast('Allow pop-ups for this site to print or download the summary.');return}
+  win.document.write(summaryDocument(c,kind));
+  win.document.close();
+}
 function footBlock(word){
   if(!isAdmin())return `<div class="dfoot"><span class="hint">Changes save as you go. Ask an admin to delete this ${word}.</span></div>`;
   return `<div class="dfoot">${confirmDel?`<span>Delete this ${word} and its files for good?</span><span><button type="button" class="btn small danger" data-act="del-yes">Delete ${word}</button> <button type="button" class="btn small" data-act="del-no">Keep it</button></span>`
@@ -527,7 +631,9 @@ function eventBody(s){
       <label class="f wide">Booking notes<textarea id="f-notes" data-f="notes" placeholder="Deal terms, ticketing, anything the team should know">${esc(s.notes)}</textarea></label>
     </div>
     ${o.length?`<div class="note${clash(s)?' bad':''}"><span><strong>${clash(s)?'Double-booked.':'Same room, same date:'}</strong> ${o.map(x=>esc(x.title||'Untitled event')+' ('+(x.stage==='hold'?HOLDS[x.hold]:esc(stageOf(x.stage).name))+')').join(', ')} ${clash(s)?'is also locked in for':'also has'} ${esc(roomsLabel(s.rooms))} on this date.</span></div>`:''}
-    ${rosBlock(s)}${securityBlock(s)}${waitBlock(s)}${secs}${vendorsBlock(s)}${floorplanBlock(s)}${linkBlock(s)}${filesBlock(s)}${commentBlock(s)}${footBlock('event')}`;
+    ${rosBlock(s)}${securityBlock(s)}${waitBlock(s)}${secs}${vendorsBlock(s)}${floorplanBlock(s)}${linkBlock(s)}${filesBlock(s)}${commentBlock(s)}
+    <div class="row"><button type="button" class="btn small" data-act="print-summary">Print / download summary</button></div>
+    ${footBlock('event')}`;
 }
 function taskBody(t){
   const col=tcol(t.col),list=colTasks(t.col),n=list.indexOf(t)+1;
@@ -552,7 +658,9 @@ function taskBody(t){
     <div class="block">${pri}</div>
     ${waitBlock(t)}
     ${collapsible('steps','Steps',t.items.filter(i=>i.d).length+'/'+t.items.length,checklist('__steps',t.items,'Add a step and press Enter'))}
-    ${linkBlock(t)}${filesBlock(t)}${commentBlock(t)}${footBlock('task')}`;
+    ${linkBlock(t)}${filesBlock(t)}${commentBlock(t)}
+    <div class="row"><button type="button" class="btn small" data-act="print-summary">Print / download summary</button></div>
+    ${footBlock('task')}`;
 }
 function feedbackBody(){
   return `<div class="block"><p class="hint">Report a bug, request something, or just leave a note — this goes straight to the board's maintainer.</p>
@@ -773,6 +881,7 @@ document.addEventListener('click',async e=>{
     if(a==='pri-top'||a==='pri-up'||a==='pri-down'){const i=colTasks(c.col).indexOf(c);placeTask(c,c.col,a==='pri-top'?0:a==='pri-up'?i-1:i+1);renderMain();return renderDrawer()}
     if(a==='pri-backlog'){placeTask(c,'backlog',0);renderMain();return renderDrawer()}
     if(a==='pri-next'){c.doneAt=c.col==='done'?0:c.doneAt;placeTask(c,'todo',colTasks('todo',c.id).length);renderMain();return renderDrawer()}
+    if(a==='print-summary'){return printSummary(c,open.k)}
     if(a==='del-ask'){confirmDel=true;return renderDrawer()}
     if(a==='del-no'){confirmDel=false;return renderDrawer()}
     if(a==='del-yes'){const k=open.k,id=open.id;closeDrawer();await removeCard(k,id);return renderMain()}

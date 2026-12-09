@@ -358,6 +358,11 @@ function defaultRunOfShow(){return ['Load-in','Soundcheck','Doors','Support set 
 const SECURITY_TEXT_FIELDS=['outsideSecurity','entryRequirements','riderSecurity','parkingClosures','metalDetector','staffNames','emsCompany'];
 function defaultSecurity(){const o={};SECURITY_TEXT_FIELDS.forEach(k=>o[k]='');o.emsConfirmed=false;return o}
 const LEAD_ROLES=[{id:'ld',label:'LD'},{id:'soundEngineer',label:'Sound engineer'},{id:'tourManager',label:'Tour manager'},{id:'stageManager',label:'Stage manager'},{id:'houseOpeningProductionManager',label:'House opening production manager'},{id:'houseClosingEventManager',label:'House closing event manager'}];
+// Sentinel select value meaning "not house staff - filled by an outside/
+// touring person instead", picked for a LEAD_ROLES role. Can't collide
+// with a real email (no @), so it's unambiguous against the people()
+// options sharing that same <select>.
+const LEAD_OUTSIDE='__outside__';
 function defaultLeads(){const o={};LEAD_ROLES.forEach(r=>o[r.id]='');return o}
 const AGE_GROUPS=['All ages','18+','21+'];
 function normalize(k,c){
@@ -399,6 +404,12 @@ function normalize(k,c){
     if(c.leads.productionManager&&!c.leads.houseOpeningProductionManager)c.leads.houseOpeningProductionManager=c.leads.productionManager;
     delete c.leads.productionManager;
     LEAD_ROLES.forEach(r=>c.leads[r.id]=String(c.leads[r.id]||''));
+    // A lead role can be filled by someone outside the house team/roster
+    // entirely (e.g. a touring act's own tour manager) - selecting the
+    // LEAD_OUTSIDE sentinel in that role's dropdown reveals manual name/
+    // contact fields here instead of picking from people().
+    c.leadsOutside=c.leadsOutside&&typeof c.leadsOutside==='object'?c.leadsOutside:{};
+    LEAD_ROLES.forEach(r=>{const o=c.leadsOutside[r.id]=(c.leadsOutside[r.id]&&typeof c.leadsOutside[r.id]==='object')?c.leadsOutside[r.id]:{};o.name=String(o.name||'');o.contact=String(o.contact||'')});
     c.headliner=c.headliner||'';c.openers=c.openers||'';
     c.vendors=Array.isArray(c.vendors)?c.vendors.map(v=>({name:String((v&&v.name)||''),providing:String((v&&v.providing)||''),contact:String((v&&v.contact)||'')})):[];
     // Event poster image: a single optional image shown at the top of the
@@ -735,7 +746,14 @@ function posterBlock(s){
 function eventBody(s){
   const ppl=people();
   const withExtra=email=>email&&!ppl.some(p=>p.email===email)?[...ppl,{email,name:email}]:ppl;
-  const leadSel=(role,label)=>`<label class="f">${label}<select data-lead="${role}" aria-label="${label}"><option value="">Unassigned</option>${withExtra(s.leads[role]).map(p=>`<option value="${esc(p.email)}" ${p.email===s.leads[role]?'selected':''}>${esc(p.name||p.email)}</option>`).join('')}</select></label>`;
+  const leadSel=(role,label)=>{
+    const val=s.leads[role],isOutside=val===LEAD_OUTSIDE;
+    const list=(val&&!isOutside)?withExtra(val):ppl;
+    const sel=`<label class="f">${label}<select data-lead="${role}" aria-label="${label}"><option value="">Unassigned</option><option value="${LEAD_OUTSIDE}" ${isOutside?'selected':''}>Outside / touring</option>${list.map(p=>`<option value="${esc(p.email)}" ${p.email===val?'selected':''}>${esc(p.name||p.email)}</option>`).join('')}</select></label>`;
+    if(!isOutside)return sel;
+    const o=s.leadsOutside[role];
+    return sel+`<label class="f">${label} name<input type="text" data-leadout="${role}" data-leadoutf="name" value="${esc(o.name)}" placeholder="Name" aria-label="${label} name"></label><label class="f">${label} contact<input type="text" data-leadout="${role}" data-leadoutf="contact" value="${esc(o.contact)}" placeholder="Phone or email" aria-label="${label} contact"></label>`;
+  };
   const secs=SECTIONS.map(x=>{const c=s.sections[x.id],p=prog(s,x.id);
     return `<details class="sec${p.total&&p.done===p.total?' full':''}" data-secid="${x.id}" ${openSecs.has(x.id)?'open':''}>
       <summary><span class="abbr">${x.abbr}</span><strong>${x.name}</strong><span class="count">${p.done}/${p.total}</span></summary>
@@ -1018,6 +1036,7 @@ $('#overlay').addEventListener('input',e=>{
   else if(t.dataset.sf!==undefined)c.security[t.dataset.sf]=t.value;
   else if(t.dataset.dept!==undefined&&t.dataset.deptf)c.sections[t.dataset.dept][t.dataset.deptf]=t.value;
   else if(t.dataset.lead!==undefined)c.leads[t.dataset.lead]=t.value;
+  else if(t.dataset.leadout!==undefined&&t.dataset.leadoutf)c.leadsOutside[t.dataset.leadout][t.dataset.leadoutf]=t.value;
   else if(t.dataset.vendor!==undefined&&t.dataset.vf)c.vendors[+t.dataset.vendor][t.dataset.vf]=t.value;
   else return;
   save(open.k,open.id);renderMain();

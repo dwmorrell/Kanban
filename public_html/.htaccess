@@ -42,3 +42,22 @@ DirectoryIndex index.html
         Deny from all
     </IfModule>
 </FilesMatch>
+
+# This block is managed by cPanel's MultiPHP Manager, not by anything in
+# this repo - it's what actually selects which PHP version runs this
+# site (ea-php85 here), separately from whatever the account's default
+# PHP version is. On 2026-12-09 this site 500'd on every request because
+# an earlier upload of this file didn't include this block at all (it
+# hadn't been pulled from the live server into the repo before that
+# point), silently reverting the site to an older default PHP and
+# breaking on PHP 8+ syntax used throughout api.php/lib/*.php. Keep this
+# block, verbatim, in every future version of this file - if MultiPHP
+# Manager is ever used to change the PHP version again, re-pull the live
+# .htaccess afterward and update this block to match rather than editing
+# it by hand.
+# php -- BEGIN cPanel-generated handler, do not edit
+# Set the “ea-php85” package as the default “PHP” programming language.
+<IfModule mime_module>
+  AddHandler application/x-httpd-ea-php85___lsphp .php .php8 .phtml
+</IfModule>
+# php -- END cPanel-generated handler, do not edit

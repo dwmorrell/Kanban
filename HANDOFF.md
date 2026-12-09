@@ -4,6 +4,18 @@ Read this first in any new session (human or Claude) picking this project
 back up — a fresh chat has no memory of the conversation that produced
 these branches, only what's written down here and in commit messages.
 
+## `public_html/.htaccess` contains a cPanel-managed block — never drop it
+
+The bottom of that file has a `# php -- BEGIN cPanel-generated handler`
+block that actually selects which PHP version runs this site
+(`ea-php85` as of 2026-12-09), set via cPanel's MultiPHP Manager. It is
+**not optional repo content** - on 2026-12-09, an upload of a version of
+this file that didn't include it (because it had never been pulled from
+the live server into the repo) silently reverted the site to an older
+default PHP and 500'd every request, since the app uses PHP 8+ syntax
+throughout. If MultiPHP Manager is ever used again, re-pull the live
+`.htaccess` and update this block to match rather than hand-editing it.
+
 ## Live on `main` right now
 
 - Full PHP+MySQL rewrite of the original Node app, deployed to

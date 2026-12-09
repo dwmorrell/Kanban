@@ -102,7 +102,14 @@ function clean_email(mixed $e): string
     return strtolower(trim((string) $e));
 }
 
-/** Shapes a `users` row for API responses — never exposes `pass`. */
+/**
+ * Shapes a `users` row for API responses — never exposes `pass`. Used
+ * only for "this is the signed-in caller's own account" responses
+ * (/api/status, /api/state's `me`, /api/login, /api/setup, PATCH
+ * /api/me) — notifyEmail is a private preference, not broadcast to
+ * everyone, so it's deliberately not in user_payload()'s separate,
+ * narrower shape (api.php) used for the public roster.
+ */
 function public_user(?array $u): ?array
 {
     if ($u === null) {
@@ -113,6 +120,7 @@ function public_user(?array $u): ?array
         'email' => $u['email'],
         'name' => $u['name'],
         'role' => $u['role'],
+        'notifyEmail' => !isset($u['notify_email']) || (bool) $u['notify_email'],
     ];
 }
 

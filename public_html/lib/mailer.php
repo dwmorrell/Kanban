@@ -43,6 +43,20 @@ function skip_mail(string $email, array $actor): bool
 }
 
 /**
+ * Whether $email's own notify-me preference (Team → Your account) allows
+ * an @ mention / assignment email - a per-person opt-out layered on top
+ * of (not instead of) mail_enabled()'s board-wide switch. Someone without
+ * a login (no matching users row, e.g. crew added under Team who was
+ * never given an account) has no such preference to check, so this
+ * defaults to true for them - same behavior as before this setting existed.
+ */
+function should_notify(string $email): bool
+{
+    $u = Q::userByEmail($email);
+    return $u === null || (bool) $u['notify_email'];
+}
+
+/**
  * Fire-and-forget email alerts after a doc write: @ mentions in "waiting"
  * that weren't already there before, and a new task assignee. Never throws
  * past this function — callers should still wrap it, since mail() itself
@@ -78,7 +92,7 @@ function notify_changes(string $col, string $id, ?array $before, array $after, a
             continue;
         }
         $to = clean_email($w['email'] ?? '');
-        if (skip_mail($to, $actor)) {
+        if (skip_mail($to, $actor) || !should_notify($to)) {
             continue;
         }
         try {
@@ -97,7 +111,7 @@ function notify_changes(string $col, string $id, ?array $before, array $after, a
     if ($col === 'tasks') {
         $to = clean_email($after['assignee'] ?? '');
         $prevTo = clean_email($before['assignee'] ?? '');
-        if ($to !== '' && $to !== $prevTo && !skip_mail($to, $actor)) {
+        if ($to !== '' && $to !== $prevTo && !skip_mail($to, $actor) && should_notify($to)) {
             $due = !empty($after['due']) ? "\nDue: " . $after['due'] : '';
             $notes = !empty($after['notes']) ? "\n\nNotes:\n" . substr((string) $after['notes'], 0, 1000) : '';
             try {

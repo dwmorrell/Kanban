@@ -752,6 +752,7 @@ function accountBlock(){
   return `<div class="block"><strong>Your account</strong>
     <label class="f">Name<input type="text" id="acct-name" value="${esc(me.name)}" autocomplete="name"></label>
     <label class="f">Email<input type="email" id="acct-email" value="${esc(me.email)}" readonly></label>
+    <label class="f" style="display:flex;align-items:center;gap:8px;flex-direction:row"><input type="checkbox" id="acct-notify" ${me.notifyEmail?'checked':''} style="width:18px;height:18px;flex:none"> Email me when I'm tagged in a card${mailOn?'':' (email alerts are off for the whole board right now)'}</label>
     <div class="sublabel">Change password</div>
     <div class="prow"><input type="password" id="pw-cur" placeholder="Current password" autocomplete="current-password" aria-label="Current password"><input type="password" id="pw-new" placeholder="New password, 8+ characters" autocomplete="new-password" aria-label="New password"><span></span><button type="button" class="btn small" data-act="pw-change">Change</button></div>
     <div class="row"><button type="button" class="btn small" data-act="sign-out">Sign out</button></div></div>`;
@@ -966,6 +967,7 @@ $('#overlay').addEventListener('input',e=>{
 $('#overlay').addEventListener('change',async e=>{
   const t=e.target;
   if(t.dataset.urole){try{const r=await API.req('PATCH','/api/users/'+encodeURIComponent(t.dataset.urole),{role:t.value});users=r.users}catch(x){toast(x.message)}renderDrawer();return}
+  if(t.id==='acct-notify'){const v=t.checked;try{const r=await API.req('PATCH','/api/me',{notifyEmail:v});me=Object.assign(me,r.user)}catch(x){t.checked=!v;toast(x.message)}return}
   const c=cur();if(!c)return;
   if(t.dataset.waitDone!==undefined){c.waiting[+t.dataset.waitDone].done=t.checked;save(open.k,open.id);renderMain();renderDrawer();return}
   if(t.type==='checkbox'&&t.dataset.sec){listOf(c,t.dataset.sec)[+t.dataset.i].d=t.checked;save(open.k,open.id);renderMain();renderDrawer();return}

@@ -4,8 +4,9 @@
 # internally (see lib/http.php's Router/run_api()) based on the untouched
 # $_SERVER['REQUEST_URI'] — mod_rewrite does not alter that superglobal, so
 # api.php sees the original request path regardless of this rewrite.
-# Everything else (just index.html, the SPA) is served as a normal static
-# file by Apache, matching the original Node app serving the SPA at "/".
+# Everything else (index.html, style.css, app.js - the SPA) is served as a
+# normal static file by Apache, matching the original Node app serving the
+# SPA at "/".
 
 Options -Indexes
 

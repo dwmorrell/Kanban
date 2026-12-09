@@ -36,6 +36,8 @@ No separate schema-import step is needed for a brand new board: the first reques
 
 Upload everything **inside** this repo's `public_html/` folder to your hosting account's web root via FTP — not the `public_html/` folder itself, its contents. Make sure your FTP client is set to show hidden files, so `.htaccess` and `.user.ini` actually get uploaded; both are easy to miss and both matter (routing/security headers and upload size limits respectively).
 
+The page's CSS and JavaScript live in their own files (`style.css`, `app.js`) rather than inline in `index.html`, so all three need to go up together whenever either changes. `index.html` loads them with a `?v=2` query string; browsers cache `.css`/`.js` aggressively, so after uploading a changed `style.css` or `app.js`, bump that number in `index.html` (or everyone's browser keeps the old cached copy until it expires on its own).
+
 ### 3. Configure `config.php`
 
 Copy `config.sample.php` to `config.php` in the same folder, directly on the server (cPanel's File Manager, or rename after FTP upload) — never by committing it or pasting real credentials into chat. Fill in the real `DB_HOST`/`DB_NAME`/`DB_USER`/`DB_PASS` from step 1. `config.sample.php` documents every other optional setting (email alerts, backups, work order sync, etc.) inline.

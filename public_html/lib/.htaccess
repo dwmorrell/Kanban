@@ -1,0 +1,17 @@
+# Blocks all direct web access to this directory. Every file here is
+# require_once'd by api.php or a cron script and never meant to be an
+# entry point itself - none currently has a top-level side effect if
+# loaded directly (no output, no queries run outside a function/class
+# body), so this is defense-in-depth rather than closing an active leak,
+# matching the same pattern already used for private/ and cron/.
+
+# Apache 2.4+
+<IfModule mod_authz_core.c>
+    Require all denied
+</IfModule>
+
+# Apache 2.2 and earlier
+<IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+</IfModule>

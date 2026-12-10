@@ -448,7 +448,14 @@ function renderMain(){
 // the flag immediately, since forcing it open IS this card showing them
 // the mention. The badge is still rendered from the flag's state *before*
 // clearing, so this render is the one they actually see it on.
-function collapsible(id,title,count,bodyHtml,c){
+// `hasContent`: true if this section has anything filled in at all -
+// shows a small accent-colored dot in the summary, a step up from the
+// existing muted count text (which several sections - Run of show,
+// Security, Hospitality - don't even have a meaningful number for) but
+// deliberately quieter than the red mention-flag badge below, so the two
+// stay visually distinct: red "!" = you were tagged (go look now), dot =
+// this section isn't empty (worth a glance, no urgency).
+function collapsible(id,title,count,bodyHtml,c,hasContent){
   let flagged=false;
   if(c&&myEmail&&c.mentionFlags[myEmail]&&c.mentionFlags[myEmail].includes(id)){
     flagged=true;
@@ -457,14 +464,14 @@ function collapsible(id,title,count,bodyHtml,c){
     save(open.k,open.id);
   }
   return `<details class="sec" data-secid="${id}" ${(openSecs.has(id)||flagged)?'open':''}>
-    <summary><strong>${title}</strong>${flagged?'<span class="mention-flag" title="You were tagged here">!</span>':''}${count!=null?`<span class="count">${esc(String(count))}</span>`:''}</summary>
+    <summary><strong>${title}</strong>${flagged?'<span class="mention-flag" title="You were tagged here">!</span>':(hasContent?'<span class="has-content-dot" title="This section has information filled in"></span>':'')}${count!=null?`<span class="count">${esc(String(count))}</span>`:''}</summary>
     <div class="secbody">${bodyHtml}</div></details>`;
 }
 function rosBlock(s){
   const rows=s.runOfShow,admin=isAdmin();
   return collapsible('ros','Run of show',null,`
     <div class="ros">${rows.map((r,i)=>`<div class="rosrow"><input type="text" class="roslabel" data-ros="${i}" data-rosf="label" value="${esc(r.label)}" placeholder="Label" aria-label="Line item label"><input type="text" class="rosvalue" data-ros="${i}" data-rosf="value" value="${esc(r.value)}" placeholder="Fill in" aria-label="${esc(r.label)||'Value'}">${admin?`<button type="button" class="x" data-act="del-ros" data-i="${i}" aria-label="Remove ${esc(r.label)||'line'}">&times;</button>`:''}</div>`).join('')}</div>
-    <div class="add"><input type="text" id="add-ros" placeholder="Add a line (e.g. Load-in) and press Enter" aria-label="Add a run of show line"></div>`,s);
+    <div class="add"><input type="text" id="add-ros" placeholder="Add a line (e.g. Load-in) and press Enter" aria-label="Add a run of show line"></div>`,s,rows.some(r=>r.value&&r.value.trim()));
 }
 function securityBlock(s){
   const sec=s.security;
@@ -479,7 +486,7 @@ function securityBlock(s){
       ${f('staffNames','Security staff working this event','One name per line')}
       <label class="f">EMS company<input type="text" data-sf="emsCompany" value="${esc(sec.emsCompany)}"></label>
       <label class="f" style="display:flex;align-items:center;gap:8px;padding-top:22px"><input type="checkbox" data-sf="emsConfirmed" ${sec.emsConfirmed?'checked':''} style="width:18px;height:18px;flex:none"> EMS scheduling confirmed</label>
-    </div>`,s);
+    </div>`,s,SECURITY_TEXT_FIELDS.some(k=>sec[k]&&sec[k].trim())||sec.emsConfirmed);
 }
 function hospitalityBlock(s){
   const h=s.hospitality;
@@ -491,15 +498,29 @@ function hospitalityBlock(s){
       ${f('food','Food / catering')}
       ${f('lodging','Lodging')}
       ${f('transportation','Transportation')}
-    </div>`,s);
+    </div>`,s,HOSPITALITY_FIELDS.some(k=>h[k]&&h[k].trim()));
 }
+// Not a collapsible <details> like the other blocks - always open, with
+// a bigger input area and a bolder heading, per request: comments are
+// frequent, short-lived team chatter, not the kind of thing that should
+// need an extra click to even see is happening. Since there's no
+// collapse/expand step for collapsible() to hook the mention-flag clear
+// onto, this replicates that same check-and-clear directly - opening the
+// card at all already shows every comment, same reasoning as the 'main'
+// pseudo-section's badge in renderDrawer().
 function commentBlock(c){
+  let flagged=false;
+  if(myEmail&&c.mentionFlags[myEmail]&&c.mentionFlags[myEmail].includes('comments')){
+    flagged=true;
+    c.mentionFlags[myEmail]=c.mentionFlags[myEmail].filter(x=>x!=='comments');
+    save(open.k,open.id);
+  }
   const list=c.comments;
   const rows=list.map((x,i)=>`<div class="comment"><div class="cmeta"><b>${esc(x.name||x.author||'Someone')}</b><small>${new Date(x.at||Date.now()).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}</small>${myEmail&&x.author===myEmail?`<button type="button" class="x" data-act="del-comment" data-i="${i}" aria-label="Delete your comment">&times;</button>`:''}</div><p class="ctext">${esc(x.text)}</p></div>`).join('');
-  return collapsible('comments','Comments',list.length,`
+  return `<div class="block comments-block"><div class="bhead"><strong>Comments</strong>${flagged?'<span class="mention-flag" title="You were tagged here">!</span>':''}<span class="hint">${list.length}</span></div>
     <div class="comments">${rows||'<p class="hint">No comments yet. Leave updates, call-outs or anything the team should know here.</p>'}</div>
-    <div class="crow"><textarea id="comment-in" rows="2" placeholder="Leave an update or call-out for the team" aria-label="Add a comment"></textarea><button type="button" class="btn small primary" data-act="add-comment">Post</button></div>
-    <p class="hint">Visible to everyone on the board. Ctrl/Cmd+Enter to post.</p>`,c);
+    <div class="crow"><textarea id="comment-in" rows="5" placeholder="Leave an update or call-out for the team" aria-label="Add a comment"></textarea><button type="button" class="btn small primary" data-act="add-comment">Post</button></div>
+    <p class="hint">Visible to everyone on the board. Ctrl/Cmd+Enter to post.</p></div>`;
 }
 // Internally still called "waiting" (c.waiting, data-wait-*, #wait-in,
 // the 'waiting' section id, openWaits()/waitsMe()) regardless of kind -
@@ -521,7 +542,7 @@ function waitBlock(c,kind){
   return collapsible('waiting',title,openWaits(c).length,`
     ${w.map((x,i)=>{const nm=personName(x.email);return `<div class="wait${x.done?' done':''}${!x.done&&myEmail&&x.email===myEmail?' mine':''}"><input type="checkbox" id="w-${i}" data-wait-done="${i}" ${x.done?'checked':''} aria-label="Mark as answered"><div class="wtxt"><span><span class="em">@${esc(x.email)}</span> ${esc(x.what)}</span><small>${nm!==x.email?esc(nm)+' · ':''}added ${new Date(x.at||Date.now()).toLocaleDateString('en-US',{month:'short',day:'numeric'})}${x.done?' · answered':''}</small></div>${admin?`<button type="button" class="x" data-act="del-wait" data-i="${i}" aria-label="Remove">&times;</button>`:''}</div>`}).join('')}
     <input type="text" id="wait-in" autocomplete="off" placeholder="@name what you need from them" aria-label="Who you are waiting on, and what for">
-    <p class="hint">${hint}</p>`,c);
+    <p class="hint">${hint}</p>`,c,w.length>0);
 }
 function linkSub(r){
   if(r.k==='task')return `${tcol(r.c.col).name} · ${r.c.assignee?personName(r.c.assignee):'Unassigned'}`;
@@ -532,7 +553,7 @@ function linkBlock(c){
   return collapsible('links','Linked cards',ls.length,`
     ${ls.map(r=>`<div class="lrow"><button type="button" class="lnk" data-act="go" data-go="${esc(r.id)}" style="--c:${r.k==='task'?tcol(r.c.col).c:sc(r.c.stage)}"><span class="tag">${r.k==='task'?'Task':'Event'}</span><span class="lt">${esc(r.c.title||'Untitled')}</span><small>${esc(linkSub(r))}</small></button>${admin?`<button type="button" class="x" data-act="unlink" data-go="${esc(r.id)}" aria-label="Unlink ${esc(r.c.title)}">&times;</button>`:''}</div>`).join('')}
     <div class="mention"><input type="text" id="link-in" autocomplete="off" placeholder="Search past events and tasks to link" aria-label="Search cards to link"><div class="sugg" id="link-res" hidden></div></div>
-    <p class="hint">Link last year's version of an event, or the build task behind it, so its notes and files are one click away.</p>`,c);
+    <p class="hint">Link last year's version of an event, or the build task behind it, so its notes and files are one click away.</p>`,c,ls.length>0);
 }
 function fileRow(f,i){
   const isImg=/^image\//.test(f.type||'');const ext=(f.name||'').split('.').pop().slice(0,4).toUpperCase();
@@ -544,7 +565,7 @@ function filesBlock(c){
   return collapsible('files','Files',c.files.length,`
     <div class="files">${files||'<p class="hint">No files yet. Add riders, stage plots, drawings, input lists or screenshots.</p>'}</div>
     ${canUp?`<div class="uprow"><label for="up-tag" class="hint">File is for</label><select id="up-tag">${FILE_TAGS.map(t=>`<option ${open.k==='task'&&t==='Fabrication'?'selected':''}>${t}</option>`).join('')}</select><button type="button" class="btn small" data-act="pick">Upload files</button><input type="file" id="up-file" multiple hidden accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,.txt,.csv,.md,.mp4"></div><p class="hint">PDFs, images, text and MP4, up to 20 MB each. Save Word files as PDF first.</p>`
-          :`<p class="hint">Uploads are not available right now.</p>`}`,c);
+          :`<p class="hint">Uploads are not available right now.</p>`}`,c,c.files.length>0);
 }
 function floorplanBlock(c){
   const rows=c.files.map((f,i)=>({f,i})).filter(x=>(x.f.tag||'General')==='Floorplan');
@@ -552,13 +573,13 @@ function floorplanBlock(c){
   return collapsible('floorplan','Floorplan',rows.length,`
     <div class="files">${rows.map(x=>fileRow(x.f,x.i)).join('')||'<p class="hint">No floorplan uploaded yet.</p>'}</div>
     ${canUp?`<button type="button" class="btn small" data-act="pick-floorplan">Upload floorplan</button><input type="file" id="up-floorplan" multiple hidden accept=".pdf,.png,.jpg,.jpeg,.gif,.webp">`
-          :`<p class="hint">Uploads are not available right now.</p>`}`,c);
+          :`<p class="hint">Uploads are not available right now.</p>`}`,c,rows.length>0);
 }
 function vendorsBlock(c){
   const rows=c.vendors,admin=isAdmin();
   return collapsible('vendors','Vendors',rows.length,`
     <div class="ros">${rows.map((v,i)=>`<div class="rosrow"><input type="text" class="roslabel" data-vendor="${i}" data-vf="name" value="${esc(v.name)}" placeholder="Vendor name" aria-label="Vendor name"><input type="text" class="rosvalue" data-vendor="${i}" data-vf="providing" value="${esc(v.providing)}" placeholder="Providing" aria-label="What they're providing"><input type="text" class="rosvalue" data-vendor="${i}" data-vf="contact" value="${esc(v.contact)}" placeholder="Contact" aria-label="Contact">${admin?`<button type="button" class="x" data-act="del-vendor" data-i="${i}" aria-label="Remove ${esc(v.name)||'vendor'}">&times;</button>`:''}</div>`).join('')}</div>
-    <div class="add"><input type="text" id="add-vendor" placeholder="Add a vendor name and press Enter" aria-label="Add a vendor"></div>`,c);
+    <div class="add"><input type="text" id="add-vendor" placeholder="Add a vendor name and press Enter" aria-label="Add a vendor"></div>`,c,rows.length>0);
 }
 const SECURITY_LABELS={outsideSecurity:'Outside security requests',entryRequirements:'Venue entry requirements',riderSecurity:'Rider security requests',parkingClosures:'Street parking / bus closures',metalDetector:'Metal detector requirements',staffNames:'Security staff working this event',emsCompany:'EMS company'};
 // Builds {title, sections:[{title,rows:[[label,value],...]}]} for the
@@ -740,8 +761,14 @@ function eventBody(s){
     if(myEmail&&s.mentionFlags[myEmail]&&s.mentionFlags[myEmail].includes(x.id)){
       flagged=true;s.mentionFlags[myEmail]=s.mentionFlags[myEmail].filter(id=>id!==x.id);openSecs.add(x.id);save(open.k,open.id);
     }
+    // The checklist's own done/total count already signals progress once
+    // any boxes are checked, but notes/rental/rider/contacts (and the
+    // outside-crew/VJ fields) can be filled in with the checklist still
+    // sitting at 0 - this dot covers that gap, same meaning as everywhere
+    // else: "there's something here," not tied to checklist completion.
+    const hasExtra=!!(c.notes.trim()||c.lead||c.support||(c.rental&&c.rental.trim())||(c.riderDetails&&c.riderDetails.trim())||(c.contacts&&c.contacts.trim())||c.vj||c.outsideA1||c.outsideFOH||c.outsideMonitor||c.outsideLead||c.outsideSupport);
     return `<details class="sec${p.total&&p.done===p.total?' full':''}" data-secid="${x.id}" ${(openSecs.has(x.id)||flagged)?'open':''}>
-      <summary><span class="abbr">${x.abbr}</span><strong>${x.name}</strong>${flagged?'<span class="mention-flag" title="You were tagged here">!</span>':''}<span class="count">${p.done}/${p.total}</span></summary>
+      <summary><span class="abbr">${x.abbr}</span><strong>${x.name}</strong>${flagged?'<span class="mention-flag" title="You were tagged here">!</span>':(!flagged&&(p.done>0||hasExtra)?'<span class="has-content-dot" title="This section has information filled in"></span>':'')}<span class="count">${p.done}/${p.total}</span></summary>
       <div class="secbody">${checklist(x.id,c.items,'Add a requirement and press Enter')}
         <div class="sublabel">${x.id==='rider'?'Rider notes and conflicts':x.name+' requirements and notes'}</div>
         <textarea id="n-${x.id}" data-sec="${x.id}" data-k="notes" aria-label="${esc(x.name)} notes">${esc(c.notes)}</textarea>${deptExtra(s,x)}</div></details>`}).join('');
@@ -799,7 +826,7 @@ function taskBody(t){
         </div>
         <div class="block">${pri}</div>
         ${waitBlock(t,'task')}
-        ${collapsible('steps','Steps',t.items.filter(i=>i.d).length+'/'+t.items.length,checklist('__steps',t.items,'Add a step and press Enter'),t)}
+        ${collapsible('steps','Steps',t.items.filter(i=>i.d).length+'/'+t.items.length,checklist('__steps',t.items,'Add a step and press Enter'),t,t.items.length>0)}
         ${linkBlock(t)}${filesBlock(t)}${commentBlock(t)}
       </div>
       <div class="dside">

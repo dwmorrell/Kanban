@@ -168,6 +168,14 @@ textarea{resize:vertical;min-height:64px}
 .bhead{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
 .bhead strong,.block>strong{font-family:var(--display);font-weight:700;font-size:15px}
 .block .row{display:flex;flex-wrap:wrap;gap:6px}
+/* Deliberately a size up from the standard .bhead/.block heading and
+   given its own accent-colored top border, so Comments reads as a
+   slightly bigger, more prominent fixture of the card than the other
+   (collapsed-by-default) blocks around it - matches it no longer being
+   a <details> at all. */
+.comments-block{border-top:3px solid var(--accent)}
+.comments-block .bhead strong{font-size:17px}
+.comments-block textarea{min-height:110px}
 .sec summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:10px;padding:11px 12px}
 .sec summary::-webkit-details-marker{display:none}
 .sec summary .abbr{font-family:var(--mono);font-size:11px;letter-spacing:.05em;color:var(--muted);width:38px}
@@ -177,6 +185,12 @@ textarea{resize:vertical;min-height:64px}
    collapsible()'s JS) - never a shared/persistent UI element, so no
    dismiss control: it clears itself the moment this section is shown. */
 .mention-flag{display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;background:var(--danger);color:#fff;font-size:12px;font-weight:800;line-height:1;flex:none}
+/* A step up from the plain muted .count text - some sections (Run of
+   show, Security, Hospitality) have no numeric count at all today, so
+   without this there was no way to tell at a glance whether a collapsed
+   section held anything. Deliberately not red: red is reserved for "you
+   were tagged here" (.mention-flag above), this is just "not empty." */
+.has-content-dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--accent);flex:none}
 .sec.full summary .count{color:var(--ok)}
 .sec summary::after{content:"+";font-family:var(--mono);color:var(--muted);width:10px;text-align:center}
 .sec[open] summary::after{content:"\2212"}

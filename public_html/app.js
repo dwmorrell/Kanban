@@ -253,7 +253,15 @@ function clash(s){return FIRM.includes(s.stage)&&others(s).some(o=>FIRM.includes
 const sortByDate=list=>list.sort((a,b)=>(a.date||'9999').localeCompare(b.date||'9999')||String(a.title).localeCompare(String(b.title)));
 
 /* ---------- cards ---------- */
-function pills(c){const w=openWaits(c);if(!w.length)return '';const me=waitsMe(c);
+// Events show the actual names of whoever is currently assigned (via
+// c.waiting - see waitBlock()'s comment on why the field keeps its old
+// internal name) directly on the card front, per request; tasks already
+// show their one primary assignee in the meta line (taskCard() below), so
+// they keep the older "waiting on N people" phrasing here instead, which
+// still correctly describes a *different* concept for tasks (people
+// waiting on task-related info, not who the task is assigned to).
+function pills(c,kind){const w=openWaits(c);if(!w.length)return '';const me=waitsMe(c);
+  if(kind==='show')return `<div class="pills"><span class="pill${me?' me':''}">${esc(w.map(x=>personName(x.email)).join(', '))}</span></div>`;
   return `<div class="pills"><span class="pill${me?' me':''}">${me?'Waiting on you':'Waiting on '+w.length+(w.length===1?' person':' people')}</span></div>`}
 function extras(c){const p=[];const nf=c.files.length,nl=liveLinks(c).length;
   if(nf)p.push(nf+(nf===1?' file':' files'));if(nl)p.push(nl+(nl===1?' link':' links'));return p.join(' · ')}
@@ -268,7 +276,7 @@ function eventCard(s,drag){
   const soon=n!==null&&n>=0&&n<=7&&s.stage!=='ready'&&s.stage!=='settled';
   return `<article class="card${waitsMe(s)?' mine':''}" tabindex="0" role="button" ${drag?'draggable="true"':''} data-k="show" data-id="${esc(s.id)}" aria-label="Open ${esc(s.title||'Untitled event')}">
     ${dateb}<div><h3>${esc(s.title||'Untitled event')}</h3><p class="meta">${esc(meta)}</p></div>
-    <div class="meters">${meters}</div>${pills(s)}
+    <div class="meters">${meters}</div>${pills(s,'show')}
     <div class="foot"><span>${extras(s)||'No files'}${s.example?' · <span class="tag">Example</span>':''}</span><span class="${soon||clash(s)?'soon':''}">${clash(s)?'Double-booked':when}</span></div>
   </article>`;
 }
@@ -282,7 +290,7 @@ function taskCard(t,n,drag){
   const meta=[t.assignee?personName(t.assignee):'Unassigned',t.room].filter(Boolean).join(' · ');
   const left=[steps,extras(t)].filter(Boolean).join(' · ');
   return `<article class="card${waitsMe(t)?' mine':''}" tabindex="0" role="button" ${drag?'draggable="true"':''} data-k="task" data-id="${esc(t.id)}" aria-label="Open task ${esc(t.title||'Untitled task')}">
-    <div class="dateblock pri" style="--c:${col.c}">${pri}</div><div><h3>${esc(t.title||'Untitled task')}</h3><p class="meta">${esc(meta)}</p></div>${pills(t)}
+    <div class="dateblock pri" style="--c:${col.c}">${pri}</div><div><h3>${esc(t.title||'Untitled task')}</h3><p class="meta">${esc(meta)}</p></div>${pills(t,'task')}
     <div class="foot"><span>${left||'No steps yet'}${t.example?' · <span class="tag">Example</span>':''}</span><span class="${late?'soon':''}">${esc(dueTxt)}</span></div>
   </article>`;
 }
@@ -424,12 +432,27 @@ function commentBlock(c){
     <div class="crow"><textarea id="comment-in" rows="2" placeholder="Leave an update or call-out for the team" aria-label="Add a comment"></textarea><button type="button" class="btn small primary" data-act="add-comment">Post</button></div>
     <p class="hint">Visible to everyone on the board. Ctrl/Cmd+Enter to post.</p>`);
 }
-function waitBlock(c){
+// Internally still called "waiting" (c.waiting, data-wait-*, #wait-in,
+// the 'waiting' section id, openWaits()/waitsMe()) regardless of kind -
+// renaming the stored field/ids would mean migrating every existing
+// card's data and every reference in api.php/mailer.php for a purely
+// cosmetic change. Only the UI label and hint text differ: for events
+// this doubles as the event's assignment list (shown by name on the
+// card front - see pills()), so it's labeled "Assigned to"; for tasks it
+// keeps meaning what it always has (people waiting on task-related
+// info), which is a different concept from a task's existing single
+// t.assignee field, so "Waiting on" stays correct there.
+function waitBlock(c,kind){
   const w=c.waiting,admin=isAdmin();
-  return collapsible('waiting','Waiting on',openWaits(c).length,`
+  const isShow=kind==='show';
+  const title=isShow?'Assigned to':'Waiting on';
+  const hint=isShow
+    ?`Type @ and pick someone to assign them to this event. They see it on the board and under "Waiting on me"${mailOn?', and get an email':''}. Tick it off once they're no longer needed.`
+    :`Type @ and pick someone, then what you need. They see it under "Waiting on me"${mailOn?' and get an email':''}. Tick it when they've answered.`;
+  return collapsible('waiting',title,openWaits(c).length,`
     ${w.map((x,i)=>{const nm=personName(x.email);return `<div class="wait${x.done?' done':''}${!x.done&&myEmail&&x.email===myEmail?' mine':''}"><input type="checkbox" id="w-${i}" data-wait-done="${i}" ${x.done?'checked':''} aria-label="Mark as answered"><div class="wtxt"><span><span class="em">@${esc(x.email)}</span> ${esc(x.what)}</span><small>${nm!==x.email?esc(nm)+' · ':''}added ${new Date(x.at||Date.now()).toLocaleDateString('en-US',{month:'short',day:'numeric'})}${x.done?' · answered':''}</small></div>${admin?`<button type="button" class="x" data-act="del-wait" data-i="${i}" aria-label="Remove">&times;</button>`:''}</div>`}).join('')}
     <div class="mention"><input type="text" id="wait-in" autocomplete="off" placeholder="@name@yourvenue.com what you need from them" aria-label="Who you are waiting on, and what for"><div class="sugg" id="wait-sugg" hidden></div></div>
-    <p class="hint">Type @ and pick someone, then what you need. They see it under "Waiting on me"${mailOn?' and get an email':''}. Tick it when they've answered.</p>`);
+    <p class="hint">${hint}</p>`);
 }
 function linkSub(r){
   if(r.k==='task')return `${tcol(r.c.col).name} · ${r.c.assignee?personName(r.c.assignee):'Unassigned'}`;
@@ -645,23 +668,37 @@ function eventBody(s){
         <div class="sublabel">${x.id==='rider'?'Rider notes and conflicts':x.name+' requirements and notes'}</div>
         <textarea id="n-${x.id}" data-sec="${x.id}" data-k="notes" aria-label="${esc(x.name)} notes">${esc(c.notes)}</textarea>${deptExtra(s,x)}</div></details>`}).join('');
   const o=others(s);
+  // JIRA-style split: a wider main column (title, free-text content, every
+  // collapsible block, comments, and - at the very bottom, per request -
+  // Assigned to) plus a narrower sidebar on the right (the structured
+  // metadata: stage/rooms/hold/date/doors/ages and the crew-role
+  // dropdowns). See .dgrid/.dmain/.dside in style.css - collapses to a
+  // single stacked column below 760px.
   return `${posterBlock(s)}<input class="title-in" id="f-title" data-f="title" value="${esc(s.title)}" placeholder="Artist or event name" aria-label="Artist or event name">
-    <div class="fields">
-      <label class="f">Stage<select id="f-stage" data-f="stage">${STAGES.map(x=>`<option value="${x.id}" ${x.id===stageOf(s.stage).id?'selected':''}>${esc(x.name)}</option>`).join('')}</select></label>
-      <div class="f wide"><span class="sublabel" style="margin-top:0">Rooms (pick any that apply)</span>
-        <div class="roomset">${ROOMS.map(r=>`<label class="roomchk"><input type="checkbox" data-room-pick="${r.id}" ${s.rooms.includes(r.id)?'checked':''}> ${r.id}</label>`).join('')}</div></div>
-      ${s.stage==='hold'?`<label class="f">Hold rank<select id="f-hold" data-f="hold">${[1,2,3].map(n=>`<option value="${n}" ${+s.hold===n?'selected':''}>${HOLDS[n]}</option>`).join('')}</select></label>`:''}
-      <label class="f">Event date<input type="date" id="f-date" data-f="date" value="${esc(s.date)}"></label>
-      <label class="f">Doors<input type="time" id="f-doors" data-f="doors" value="${esc(s.doors)}"></label>
-      <label class="f">Ages allowed<select data-f="ageGroup" aria-label="Ages allowed"><option value="">Not set</option>${AGE_GROUPS.map(a=>`<option ${s.ageGroup===a?'selected':''}>${a}</option>`).join('')}</select></label>
-      ${LEAD_ROLES.map(r=>leadSel(r.id,r.label)).join('')}
-      <label class="f wide">Headliner artist<input type="text" data-f="headliner" value="${esc(s.headliner)}" placeholder="Who's headlining"></label>
-      <label class="f wide">Opening artists<textarea data-f="openers" placeholder="One per line" aria-label="Opening artists">${esc(s.openers)}</textarea></label>
-      <label class="f wide">Agent or contact<input type="text" id="f-contact" data-f="contact" value="${esc(s.contact)}" placeholder="Who we're dealing with"></label>
-      <label class="f wide">Booking notes<textarea id="f-notes" data-f="notes" placeholder="Deal terms, ticketing, anything the team should know">${esc(s.notes)}</textarea></label>
-    </div>
     ${o.length?`<div class="note${clash(s)?' bad':''}"><span><strong>${clash(s)?'Double-booked.':'Same room, same date:'}</strong> ${o.map(x=>esc(x.title||'Untitled event')+' ('+(x.stage==='hold'?HOLDS[x.hold]:esc(stageOf(x.stage).name))+')').join(', ')} ${clash(s)?'is also locked in for':'also has'} ${esc(roomsLabel(s.rooms))} on this date.</span></div>`:''}
-    ${rosBlock(s)}${securityBlock(s)}${hospitalityBlock(s)}${waitBlock(s)}${secs}${vendorsBlock(s)}${floorplanBlock(s)}${linkBlock(s)}${filesBlock(s)}${commentBlock(s)}
+    <div class="dgrid">
+      <div class="dmain">
+        <div class="fields">
+          <label class="f wide">Headliner artist<input type="text" data-f="headliner" value="${esc(s.headliner)}" placeholder="Who's headlining"></label>
+          <label class="f wide">Opening artists<textarea data-f="openers" placeholder="One per line" aria-label="Opening artists">${esc(s.openers)}</textarea></label>
+          <label class="f wide">Agent or contact<input type="text" id="f-contact" data-f="contact" value="${esc(s.contact)}" placeholder="Who we're dealing with"></label>
+          <label class="f wide">Booking notes<textarea id="f-notes" data-f="notes" placeholder="Deal terms, ticketing, anything the team should know">${esc(s.notes)}</textarea></label>
+        </div>
+        ${rosBlock(s)}${securityBlock(s)}${hospitalityBlock(s)}${secs}${vendorsBlock(s)}${floorplanBlock(s)}${linkBlock(s)}${filesBlock(s)}${commentBlock(s)}${waitBlock(s,'show')}
+      </div>
+      <div class="dside">
+        <div class="fields">
+          <label class="f">Stage<select id="f-stage" data-f="stage">${STAGES.map(x=>`<option value="${x.id}" ${x.id===stageOf(s.stage).id?'selected':''}>${esc(x.name)}</option>`).join('')}</select></label>
+          <div class="f wide"><span class="sublabel" style="margin-top:0">Rooms (pick any that apply)</span>
+            <div class="roomset">${ROOMS.map(r=>`<label class="roomchk"><input type="checkbox" data-room-pick="${r.id}" ${s.rooms.includes(r.id)?'checked':''}> ${r.id}</label>`).join('')}</div></div>
+          ${s.stage==='hold'?`<label class="f">Hold rank<select id="f-hold" data-f="hold">${[1,2,3].map(n=>`<option value="${n}" ${+s.hold===n?'selected':''}>${HOLDS[n]}</option>`).join('')}</select></label>`:''}
+          <label class="f">Event date<input type="date" id="f-date" data-f="date" value="${esc(s.date)}"></label>
+          <label class="f">Doors<input type="time" id="f-doors" data-f="doors" value="${esc(s.doors)}"></label>
+          <label class="f">Ages allowed<select data-f="ageGroup" aria-label="Ages allowed"><option value="">Not set</option>${AGE_GROUPS.map(a=>`<option ${s.ageGroup===a?'selected':''}>${a}</option>`).join('')}</select></label>
+          ${LEAD_ROLES.map(r=>leadSel(r.id,r.label)).join('')}
+        </div>
+      </div>
+    </div>
     <div class="row"><button type="button" class="btn small" data-act="print-summary">Print / download summary</button></div>
     ${footBlock('event')}`;
 }
@@ -677,18 +714,26 @@ function taskBody(t){
   else if(t.col==='backlog')pri=`<strong>In the backlog</strong><p class="hint">Parked and not scheduled. Move it to Up next when it's time to work on it.</p><div class="row"><button type="button" class="btn small" data-act="pri-next">Move to Up next</button></div>`;
   else pri=`<strong>Done</strong><p class="hint">Finished${t.doneAt?' on '+new Date(t.doneAt).toLocaleDateString('en-US',{month:'short',day:'numeric'}):''}.</p><div class="row"><button type="button" class="btn small" data-act="pri-next">Reopen in Up next</button></div>`;
   return `<input class="title-in" id="f-title" data-f="title" value="${esc(t.title)}" placeholder="What needs doing" aria-label="Task name">
-    <div class="fields">
-      <label class="f">Column<select id="f-col" data-f="col">${TCOLS.map(x=>`<option value="${x.id}" ${x.id===t.col?'selected':''}>${x.name}</option>`).join('')}</select></label>
-      <label class="f">Assigned to<select id="f-assignee" data-f="assignee"><option value="">Unassigned</option>${ppl.map(p=>`<option value="${esc(p.email)}" ${p.email===t.assignee?'selected':''}>${esc(p.name||p.email)}</option>`).join('')}</select></label>
-      <label class="f">Due date<input type="date" id="f-due" data-f="due" value="${esc(t.due)}"></label>
-      <label class="f">Room<select id="f-room" data-f="room"><option value="">Not tied to a room</option>${ROOMS.map(r=>`<option ${r.id===t.room?'selected':''}>${r.id}</option>`).join('')}</select></label>
-      ${ppl.length>1?'':'<p class="hint" style="grid-column:1/-1">Add fabricators and crew under <button type="button" class="btn small" data-act="team">Team</button> to assign tasks to them.</p>'}
-      <label class="f wide">Notes<textarea id="f-notes" data-f="notes" placeholder="Sizes, materials, where it's stored, anything the crew needs">${esc(t.notes)}</textarea></label>
+    <div class="dgrid">
+      <div class="dmain">
+        <div class="fields">
+          <label class="f wide">Notes<textarea id="f-notes" data-f="notes" placeholder="Sizes, materials, where it's stored, anything the crew needs">${esc(t.notes)}</textarea></label>
+        </div>
+        <div class="block">${pri}</div>
+        ${waitBlock(t,'task')}
+        ${collapsible('steps','Steps',t.items.filter(i=>i.d).length+'/'+t.items.length,checklist('__steps',t.items,'Add a step and press Enter'))}
+        ${linkBlock(t)}${filesBlock(t)}${commentBlock(t)}
+      </div>
+      <div class="dside">
+        <div class="fields">
+          <label class="f">Column<select id="f-col" data-f="col">${TCOLS.map(x=>`<option value="${x.id}" ${x.id===t.col?'selected':''}>${x.name}</option>`).join('')}</select></label>
+          <label class="f">Assigned to<select id="f-assignee" data-f="assignee"><option value="">Unassigned</option>${ppl.map(p=>`<option value="${esc(p.email)}" ${p.email===t.assignee?'selected':''}>${esc(p.name||p.email)}</option>`).join('')}</select></label>
+          <label class="f">Due date<input type="date" id="f-due" data-f="due" value="${esc(t.due)}"></label>
+          <label class="f">Room<select id="f-room" data-f="room"><option value="">Not tied to a room</option>${ROOMS.map(r=>`<option ${r.id===t.room?'selected':''}>${r.id}</option>`).join('')}</select></label>
+          ${ppl.length>1?'':'<p class="hint">Add fabricators and crew under <button type="button" class="btn small" data-act="team">Team</button> to assign tasks to them.</p>'}
+        </div>
+      </div>
     </div>
-    <div class="block">${pri}</div>
-    ${waitBlock(t)}
-    ${collapsible('steps','Steps',t.items.filter(i=>i.d).length+'/'+t.items.length,checklist('__steps',t.items,'Add a step and press Enter'))}
-    ${linkBlock(t)}${filesBlock(t)}${commentBlock(t)}
     <div class="row"><button type="button" class="btn small" data-act="print-summary">Print / download summary</button></div>
     ${footBlock('task')}`;
 }

@@ -126,6 +126,15 @@ function normalize(k,c){
   c.files=Array.isArray(c.files)?c.files:[];c.links=Array.isArray(c.links)?c.links:[];
   c.waiting=Array.isArray(c.waiting)?c.waiting.filter(w=>w&&w.email):[];
   c.comments=Array.isArray(c.comments)?c.comments.filter(x=>x&&x.text):[];
+  // Per-person, per-section "you were @mentioned here and haven't seen it
+  // yet" flags - {email: [sectionId, ...]}. Purely a display affordance
+  // (drives the red "!" badge + forced-open in collapsible()), never
+  // security-sensitive, so it's normalized loosely: drop anything that
+  // isn't a plain object of email->array-of-strings.
+  c.mentionFlags=(c.mentionFlags&&typeof c.mentionFlags==='object'&&!Array.isArray(c.mentionFlags))?c.mentionFlags:{};
+  Object.keys(c.mentionFlags).forEach(email=>{
+    c.mentionFlags[email]=Array.isArray(c.mentionFlags[email])?[...new Set(c.mentionFlags[email].map(String))]:[];
+  });
   if(k==='task'){c.room=c.room||'';c.items=Array.isArray(c.items)?c.items:[];if(!TCOLS.some(x=>x.id===c.col))c.col='backlog';
     c.rank=typeof c.rank==='number'?c.rank:0;c.assignee=String(c.assignee||'').toLowerCase();c.due=c.due||'';c.created=c.created||0}
   else{
@@ -196,9 +205,55 @@ const liveLinks=c=>c.links.filter(id=>find(id));
 function people(){const out=team.map(p=>({email:p.email,name:p.name||p.email,role:p.role||''}));
   users.forEach(u=>{if(!out.some(p=>p.email===u.email))out.push({email:u.email,name:u.name||u.email,role:'Login'})});return out}
 function personName(email){const p=people().find(x=>x.email===email);return p&&p.name?p.name:email}
-function knownPeople(){const m=new Map();people().forEach(p=>p.email&&m.set(p.email,p.name||''));
-  for(const c of [...shows.values(),...tasks.values()])c.waiting.forEach(w=>{if(!m.has(w.email))m.set(w.email,'')});
-  return [...m].map(([email,name])=>({email,name}))}
+
+/* ---------- @mentions (any free-text field) ----------
+   Typing @FirstName in any wired text field (see registerMentions() call
+   sites below) tags that teammate: flags the containing section red for
+   them (collapsible()) and emails them (server-side, mailer.php's
+   notify_changes() mirrors this same first-name resolution independently,
+   since the email has to be sent from a PUT the server already has, not
+   from this tab). Resolving by first name alone is inherently lossy - two
+   teammates sharing a first name is genuinely ambiguous, so it's treated
+   as "no match" rather than guessing; the autocomplete below exists
+   mainly so people don't have to find out about that the hard way. */
+const MENTION_RE=/@([A-Za-z][A-Za-z'-]{1,30})/g;
+function resolveMentionName(firstName){
+  const q=firstName.toLowerCase();
+  const matches=people().filter(p=>p.name&&p.name.trim().split(/\s+/)[0].toLowerCase()===q);
+  return matches.length===1?matches[0]:null;
+}
+// Every @FirstName in text that resolves to exactly one teammate, deduped
+// by email (mentioning the same person twice in one field only counts once).
+function extractMentions(text){
+  if(!text)return [];
+  const seen=new Map();let m;MENTION_RE.lastIndex=0;
+  while((m=MENTION_RE.exec(text))){const p=resolveMentionName(m[1]);if(p&&!seen.has(p.email))seen.set(p.email,p)}
+  return [...seen.values()];
+}
+// Mentions present in newText but not resolvable from oldText - "new" is
+// judged by comparing against the field's own previous value (not a
+// separate seen-log), so editing other fields never re-fires a mention
+// that's already sitting unchanged in this one, but deleting and retyping
+// the same @name does re-fire it - that matches what someone doing that
+// would actually want.
+function diffNewMentions(oldText,newText){
+  const before=new Set(extractMentions(oldText).map(p=>p.email));
+  return extractMentions(newText).filter(p=>!before.has(p.email));
+}
+// Called after any mentionable field changes. Flags each newly-mentioned
+// person for this card's `sectionId` (the collapsible section the field
+// lives in, or 'main' for the always-visible top-of-card fields) -
+// collapsible() clears the flag the moment that section is shown to them.
+// Returns true if anything changed, so callers know a save() is needed.
+function registerMentions(c,sectionId,oldText,newText){
+  const fresh=diffNewMentions(oldText,newText);
+  if(!fresh.length)return false;
+  fresh.forEach(p=>{
+    const list=c.mentionFlags[p.email]=c.mentionFlags[p.email]||[];
+    if(!list.includes(sectionId))list.push(sectionId);
+  });
+  return true;
+}
 
 /* ---------- saving ---------- */
 const key=(k,id)=>k+':'+id;
@@ -253,7 +308,15 @@ function clash(s){return FIRM.includes(s.stage)&&others(s).some(o=>FIRM.includes
 const sortByDate=list=>list.sort((a,b)=>(a.date||'9999').localeCompare(b.date||'9999')||String(a.title).localeCompare(String(b.title)));
 
 /* ---------- cards ---------- */
-function pills(c){const w=openWaits(c);if(!w.length)return '';const me=waitsMe(c);
+// Events show the actual names of whoever is currently assigned (via
+// c.waiting - see waitBlock()'s comment on why the field keeps its old
+// internal name) directly on the card front, per request; tasks already
+// show their one primary assignee in the meta line (taskCard() below), so
+// they keep the older "waiting on N people" phrasing here instead, which
+// still correctly describes a *different* concept for tasks (people
+// waiting on task-related info, not who the task is assigned to).
+function pills(c,kind){const w=openWaits(c);if(!w.length)return '';const me=waitsMe(c);
+  if(kind==='show')return `<div class="pills"><span class="pill${me?' me':''}">${esc(w.map(x=>personName(x.email)).join(', '))}</span></div>`;
   return `<div class="pills"><span class="pill${me?' me':''}">${me?'Waiting on you':'Waiting on '+w.length+(w.length===1?' person':' people')}</span></div>`}
 function extras(c){const p=[];const nf=c.files.length,nl=liveLinks(c).length;
   if(nf)p.push(nf+(nf===1?' file':' files'));if(nl)p.push(nl+(nl===1?' link':' links'));return p.join(' · ')}
@@ -268,7 +331,7 @@ function eventCard(s,drag){
   const soon=n!==null&&n>=0&&n<=7&&s.stage!=='ready'&&s.stage!=='settled';
   return `<article class="card${waitsMe(s)?' mine':''}" tabindex="0" role="button" ${drag?'draggable="true"':''} data-k="show" data-id="${esc(s.id)}" aria-label="Open ${esc(s.title||'Untitled event')}">
     ${dateb}<div><h3>${esc(s.title||'Untitled event')}</h3><p class="meta">${esc(meta)}</p></div>
-    <div class="meters">${meters}</div>${pills(s)}
+    <div class="meters">${meters}</div>${pills(s,'show')}
     <div class="foot"><span>${extras(s)||'No files'}${s.example?' · <span class="tag">Example</span>':''}</span><span class="${soon||clash(s)?'soon':''}">${clash(s)?'Double-booked':when}</span></div>
   </article>`;
 }
@@ -282,7 +345,7 @@ function taskCard(t,n,drag){
   const meta=[t.assignee?personName(t.assignee):'Unassigned',t.room].filter(Boolean).join(' · ');
   const left=[steps,extras(t)].filter(Boolean).join(' · ');
   return `<article class="card${waitsMe(t)?' mine':''}" tabindex="0" role="button" ${drag?'draggable="true"':''} data-k="task" data-id="${esc(t.id)}" aria-label="Open task ${esc(t.title||'Untitled task')}">
-    <div class="dateblock pri" style="--c:${col.c}">${pri}</div><div><h3>${esc(t.title||'Untitled task')}</h3><p class="meta">${esc(meta)}</p></div>${pills(t)}
+    <div class="dateblock pri" style="--c:${col.c}">${pri}</div><div><h3>${esc(t.title||'Untitled task')}</h3><p class="meta">${esc(meta)}</p></div>${pills(t,'task')}
     <div class="foot"><span>${left||'No steps yet'}${t.example?' · <span class="tag">Example</span>':''}</span><span class="${late?'soon':''}">${esc(dueTxt)}</span></div>
   </article>`;
 }
@@ -378,16 +441,30 @@ function renderMain(){
 // open/closed state across re-renders exactly like it already does for
 // those checklists; the toggle listener near the bottom of the file is
 // already generic over any data-secid, so no new wiring is needed there.
-function collapsible(id,title,count,bodyHtml){
-  return `<details class="sec" data-secid="${id}" ${openSecs.has(id)?'open':''}>
-    <summary><strong>${title}</strong>${count!=null?`<span class="count">${esc(String(count))}</span>`:''}</summary>
+// `c` (optional - omitted for the Team/Account drawer's own collapsibles,
+// which can't be @mentioned in) lets this check whether the current user
+// has an unseen mention flagged for this section: if so, force it open
+// (even if openSecs says otherwise) and show a red "!" badge - then clear
+// the flag immediately, since forcing it open IS this card showing them
+// the mention. The badge is still rendered from the flag's state *before*
+// clearing, so this render is the one they actually see it on.
+function collapsible(id,title,count,bodyHtml,c){
+  let flagged=false;
+  if(c&&myEmail&&c.mentionFlags[myEmail]&&c.mentionFlags[myEmail].includes(id)){
+    flagged=true;
+    c.mentionFlags[myEmail]=c.mentionFlags[myEmail].filter(x=>x!==id);
+    openSecs.add(id);
+    save(open.k,open.id);
+  }
+  return `<details class="sec" data-secid="${id}" ${(openSecs.has(id)||flagged)?'open':''}>
+    <summary><strong>${title}</strong>${flagged?'<span class="mention-flag" title="You were tagged here">!</span>':''}${count!=null?`<span class="count">${esc(String(count))}</span>`:''}</summary>
     <div class="secbody">${bodyHtml}</div></details>`;
 }
 function rosBlock(s){
   const rows=s.runOfShow,admin=isAdmin();
   return collapsible('ros','Run of show',null,`
     <div class="ros">${rows.map((r,i)=>`<div class="rosrow"><input type="text" class="roslabel" data-ros="${i}" data-rosf="label" value="${esc(r.label)}" placeholder="Label" aria-label="Line item label"><input type="text" class="rosvalue" data-ros="${i}" data-rosf="value" value="${esc(r.value)}" placeholder="Fill in" aria-label="${esc(r.label)||'Value'}">${admin?`<button type="button" class="x" data-act="del-ros" data-i="${i}" aria-label="Remove ${esc(r.label)||'line'}">&times;</button>`:''}</div>`).join('')}</div>
-    <div class="add"><input type="text" id="add-ros" placeholder="Add a line (e.g. Load-in) and press Enter" aria-label="Add a run of show line"></div>`);
+    <div class="add"><input type="text" id="add-ros" placeholder="Add a line (e.g. Load-in) and press Enter" aria-label="Add a run of show line"></div>`,s);
 }
 function securityBlock(s){
   const sec=s.security;
@@ -402,7 +479,7 @@ function securityBlock(s){
       ${f('staffNames','Security staff working this event','One name per line')}
       <label class="f">EMS company<input type="text" data-sf="emsCompany" value="${esc(sec.emsCompany)}"></label>
       <label class="f" style="display:flex;align-items:center;gap:8px;padding-top:22px"><input type="checkbox" data-sf="emsConfirmed" ${sec.emsConfirmed?'checked':''} style="width:18px;height:18px;flex:none"> EMS scheduling confirmed</label>
-    </div>`);
+    </div>`,s);
 }
 function hospitalityBlock(s){
   const h=s.hospitality;
@@ -414,7 +491,7 @@ function hospitalityBlock(s){
       ${f('food','Food / catering')}
       ${f('lodging','Lodging')}
       ${f('transportation','Transportation')}
-    </div>`);
+    </div>`,s);
 }
 function commentBlock(c){
   const list=c.comments;
@@ -422,14 +499,29 @@ function commentBlock(c){
   return collapsible('comments','Comments',list.length,`
     <div class="comments">${rows||'<p class="hint">No comments yet. Leave updates, call-outs or anything the team should know here.</p>'}</div>
     <div class="crow"><textarea id="comment-in" rows="2" placeholder="Leave an update or call-out for the team" aria-label="Add a comment"></textarea><button type="button" class="btn small primary" data-act="add-comment">Post</button></div>
-    <p class="hint">Visible to everyone on the board. Ctrl/Cmd+Enter to post.</p>`);
+    <p class="hint">Visible to everyone on the board. Ctrl/Cmd+Enter to post.</p>`,c);
 }
-function waitBlock(c){
+// Internally still called "waiting" (c.waiting, data-wait-*, #wait-in,
+// the 'waiting' section id, openWaits()/waitsMe()) regardless of kind -
+// renaming the stored field/ids would mean migrating every existing
+// card's data and every reference in api.php/mailer.php for a purely
+// cosmetic change. Only the UI label and hint text differ: for events
+// this doubles as the event's assignment list (shown by name on the
+// card front - see pills()), so it's labeled "Assigned to"; for tasks it
+// keeps meaning what it always has (people waiting on task-related
+// info), which is a different concept from a task's existing single
+// t.assignee field, so "Waiting on" stays correct there.
+function waitBlock(c,kind){
   const w=c.waiting,admin=isAdmin();
-  return collapsible('waiting','Waiting on',openWaits(c).length,`
+  const isShow=kind==='show';
+  const title=isShow?'Assigned to':'Waiting on';
+  const hint=isShow
+    ?`Type @ and pick someone to assign them to this event. They see it on the board and under "Waiting on me"${mailOn?', and get an email':''}. Tick it off once they're no longer needed.`
+    :`Type @ and pick someone, then what you need. They see it under "Waiting on me"${mailOn?' and get an email':''}. Tick it when they've answered.`;
+  return collapsible('waiting',title,openWaits(c).length,`
     ${w.map((x,i)=>{const nm=personName(x.email);return `<div class="wait${x.done?' done':''}${!x.done&&myEmail&&x.email===myEmail?' mine':''}"><input type="checkbox" id="w-${i}" data-wait-done="${i}" ${x.done?'checked':''} aria-label="Mark as answered"><div class="wtxt"><span><span class="em">@${esc(x.email)}</span> ${esc(x.what)}</span><small>${nm!==x.email?esc(nm)+' · ':''}added ${new Date(x.at||Date.now()).toLocaleDateString('en-US',{month:'short',day:'numeric'})}${x.done?' · answered':''}</small></div>${admin?`<button type="button" class="x" data-act="del-wait" data-i="${i}" aria-label="Remove">&times;</button>`:''}</div>`}).join('')}
-    <div class="mention"><input type="text" id="wait-in" autocomplete="off" placeholder="@name@yourvenue.com what you need from them" aria-label="Who you are waiting on, and what for"><div class="sugg" id="wait-sugg" hidden></div></div>
-    <p class="hint">Type @ and pick someone, then what you need. They see it under "Waiting on me"${mailOn?' and get an email':''}. Tick it when they've answered.</p>`);
+    <input type="text" id="wait-in" autocomplete="off" placeholder="@name what you need from them" aria-label="Who you are waiting on, and what for">
+    <p class="hint">${hint}</p>`,c);
 }
 function linkSub(r){
   if(r.k==='task')return `${tcol(r.c.col).name} · ${r.c.assignee?personName(r.c.assignee):'Unassigned'}`;
@@ -440,7 +532,7 @@ function linkBlock(c){
   return collapsible('links','Linked cards',ls.length,`
     ${ls.map(r=>`<div class="lrow"><button type="button" class="lnk" data-act="go" data-go="${esc(r.id)}" style="--c:${r.k==='task'?tcol(r.c.col).c:sc(r.c.stage)}"><span class="tag">${r.k==='task'?'Task':'Event'}</span><span class="lt">${esc(r.c.title||'Untitled')}</span><small>${esc(linkSub(r))}</small></button>${admin?`<button type="button" class="x" data-act="unlink" data-go="${esc(r.id)}" aria-label="Unlink ${esc(r.c.title)}">&times;</button>`:''}</div>`).join('')}
     <div class="mention"><input type="text" id="link-in" autocomplete="off" placeholder="Search past events and tasks to link" aria-label="Search cards to link"><div class="sugg" id="link-res" hidden></div></div>
-    <p class="hint">Link last year's version of an event, or the build task behind it, so its notes and files are one click away.</p>`);
+    <p class="hint">Link last year's version of an event, or the build task behind it, so its notes and files are one click away.</p>`,c);
 }
 function fileRow(f,i){
   const isImg=/^image\//.test(f.type||'');const ext=(f.name||'').split('.').pop().slice(0,4).toUpperCase();
@@ -452,7 +544,7 @@ function filesBlock(c){
   return collapsible('files','Files',c.files.length,`
     <div class="files">${files||'<p class="hint">No files yet. Add riders, stage plots, drawings, input lists or screenshots.</p>'}</div>
     ${canUp?`<div class="uprow"><label for="up-tag" class="hint">File is for</label><select id="up-tag">${FILE_TAGS.map(t=>`<option ${open.k==='task'&&t==='Fabrication'?'selected':''}>${t}</option>`).join('')}</select><button type="button" class="btn small" data-act="pick">Upload files</button><input type="file" id="up-file" multiple hidden accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,.txt,.csv,.md,.mp4"></div><p class="hint">PDFs, images, text and MP4, up to 20 MB each. Save Word files as PDF first.</p>`
-          :`<p class="hint">Uploads are not available right now.</p>`}`);
+          :`<p class="hint">Uploads are not available right now.</p>`}`,c);
 }
 function floorplanBlock(c){
   const rows=c.files.map((f,i)=>({f,i})).filter(x=>(x.f.tag||'General')==='Floorplan');
@@ -460,13 +552,13 @@ function floorplanBlock(c){
   return collapsible('floorplan','Floorplan',rows.length,`
     <div class="files">${rows.map(x=>fileRow(x.f,x.i)).join('')||'<p class="hint">No floorplan uploaded yet.</p>'}</div>
     ${canUp?`<button type="button" class="btn small" data-act="pick-floorplan">Upload floorplan</button><input type="file" id="up-floorplan" multiple hidden accept=".pdf,.png,.jpg,.jpeg,.gif,.webp">`
-          :`<p class="hint">Uploads are not available right now.</p>`}`);
+          :`<p class="hint">Uploads are not available right now.</p>`}`,c);
 }
 function vendorsBlock(c){
   const rows=c.vendors,admin=isAdmin();
   return collapsible('vendors','Vendors',rows.length,`
     <div class="ros">${rows.map((v,i)=>`<div class="rosrow"><input type="text" class="roslabel" data-vendor="${i}" data-vf="name" value="${esc(v.name)}" placeholder="Vendor name" aria-label="Vendor name"><input type="text" class="rosvalue" data-vendor="${i}" data-vf="providing" value="${esc(v.providing)}" placeholder="Providing" aria-label="What they're providing"><input type="text" class="rosvalue" data-vendor="${i}" data-vf="contact" value="${esc(v.contact)}" placeholder="Contact" aria-label="Contact">${admin?`<button type="button" class="x" data-act="del-vendor" data-i="${i}" aria-label="Remove ${esc(v.name)||'vendor'}">&times;</button>`:''}</div>`).join('')}</div>
-    <div class="add"><input type="text" id="add-vendor" placeholder="Add a vendor name and press Enter" aria-label="Add a vendor"></div>`);
+    <div class="add"><input type="text" id="add-vendor" placeholder="Add a vendor name and press Enter" aria-label="Add a vendor"></div>`,c);
 }
 const SECURITY_LABELS={outsideSecurity:'Outside security requests',entryRequirements:'Venue entry requirements',riderSecurity:'Rider security requests',parkingClosures:'Street parking / bus closures',metalDetector:'Metal detector requirements',staffNames:'Security staff working this event',emsCompany:'EMS company'};
 // Builds {title, sections:[{title,rows:[[label,value],...]}]} for the
@@ -639,29 +731,52 @@ function eventBody(s){
     return sel+`<label class="f">${label} name<input type="text" data-leadout="${role}" data-leadoutf="name" value="${esc(o.name)}" placeholder="Name" aria-label="${label} name"></label><label class="f">${label} contact<input type="text" data-leadout="${role}" data-leadoutf="contact" value="${esc(o.contact)}" placeholder="Phone or email" aria-label="${label} contact"></label>`;
   };
   const secs=SECTIONS.map(x=>{const c=s.sections[x.id],p=prog(s,x.id);
-    return `<details class="sec${p.total&&p.done===p.total?' full':''}" data-secid="${x.id}" ${openSecs.has(x.id)?'open':''}>
-      <summary><span class="abbr">${x.abbr}</span><strong>${x.name}</strong><span class="count">${p.done}/${p.total}</span></summary>
+    // Same flag-check/clear/force-open as collapsible() (see its comment)
+    // - these department sections build their own <details> markup
+    // directly rather than going through that helper, since they also
+    // need the LX/AUD/etc abbreviation badge and checklist-progress
+    // styling collapsible() doesn't know about.
+    let flagged=false;
+    if(myEmail&&s.mentionFlags[myEmail]&&s.mentionFlags[myEmail].includes(x.id)){
+      flagged=true;s.mentionFlags[myEmail]=s.mentionFlags[myEmail].filter(id=>id!==x.id);openSecs.add(x.id);save(open.k,open.id);
+    }
+    return `<details class="sec${p.total&&p.done===p.total?' full':''}" data-secid="${x.id}" ${(openSecs.has(x.id)||flagged)?'open':''}>
+      <summary><span class="abbr">${x.abbr}</span><strong>${x.name}</strong>${flagged?'<span class="mention-flag" title="You were tagged here">!</span>':''}<span class="count">${p.done}/${p.total}</span></summary>
       <div class="secbody">${checklist(x.id,c.items,'Add a requirement and press Enter')}
         <div class="sublabel">${x.id==='rider'?'Rider notes and conflicts':x.name+' requirements and notes'}</div>
         <textarea id="n-${x.id}" data-sec="${x.id}" data-k="notes" aria-label="${esc(x.name)} notes">${esc(c.notes)}</textarea>${deptExtra(s,x)}</div></details>`}).join('');
   const o=others(s);
+  // JIRA-style split: a wider main column (title, free-text content, every
+  // collapsible block, comments, and - at the very bottom, per request -
+  // Assigned to) plus a narrower sidebar on the right (the structured
+  // metadata: stage/rooms/hold/date/doors/ages and the crew-role
+  // dropdowns). See .dgrid/.dmain/.dside in style.css - collapses to a
+  // single stacked column below 760px.
   return `${posterBlock(s)}<input class="title-in" id="f-title" data-f="title" value="${esc(s.title)}" placeholder="Artist or event name" aria-label="Artist or event name">
-    <div class="fields">
-      <label class="f">Stage<select id="f-stage" data-f="stage">${STAGES.map(x=>`<option value="${x.id}" ${x.id===stageOf(s.stage).id?'selected':''}>${esc(x.name)}</option>`).join('')}</select></label>
-      <div class="f wide"><span class="sublabel" style="margin-top:0">Rooms (pick any that apply)</span>
-        <div class="roomset">${ROOMS.map(r=>`<label class="roomchk"><input type="checkbox" data-room-pick="${r.id}" ${s.rooms.includes(r.id)?'checked':''}> ${r.id}</label>`).join('')}</div></div>
-      ${s.stage==='hold'?`<label class="f">Hold rank<select id="f-hold" data-f="hold">${[1,2,3].map(n=>`<option value="${n}" ${+s.hold===n?'selected':''}>${HOLDS[n]}</option>`).join('')}</select></label>`:''}
-      <label class="f">Event date<input type="date" id="f-date" data-f="date" value="${esc(s.date)}"></label>
-      <label class="f">Doors<input type="time" id="f-doors" data-f="doors" value="${esc(s.doors)}"></label>
-      <label class="f">Ages allowed<select data-f="ageGroup" aria-label="Ages allowed"><option value="">Not set</option>${AGE_GROUPS.map(a=>`<option ${s.ageGroup===a?'selected':''}>${a}</option>`).join('')}</select></label>
-      ${LEAD_ROLES.map(r=>leadSel(r.id,r.label)).join('')}
-      <label class="f wide">Headliner artist<input type="text" data-f="headliner" value="${esc(s.headliner)}" placeholder="Who's headlining"></label>
-      <label class="f wide">Opening artists<textarea data-f="openers" placeholder="One per line" aria-label="Opening artists">${esc(s.openers)}</textarea></label>
-      <label class="f wide">Agent or contact<input type="text" id="f-contact" data-f="contact" value="${esc(s.contact)}" placeholder="Who we're dealing with"></label>
-      <label class="f wide">Booking notes<textarea id="f-notes" data-f="notes" placeholder="Deal terms, ticketing, anything the team should know">${esc(s.notes)}</textarea></label>
-    </div>
     ${o.length?`<div class="note${clash(s)?' bad':''}"><span><strong>${clash(s)?'Double-booked.':'Same room, same date:'}</strong> ${o.map(x=>esc(x.title||'Untitled event')+' ('+(x.stage==='hold'?HOLDS[x.hold]:esc(stageOf(x.stage).name))+')').join(', ')} ${clash(s)?'is also locked in for':'also has'} ${esc(roomsLabel(s.rooms))} on this date.</span></div>`:''}
-    ${rosBlock(s)}${securityBlock(s)}${hospitalityBlock(s)}${waitBlock(s)}${secs}${vendorsBlock(s)}${floorplanBlock(s)}${linkBlock(s)}${filesBlock(s)}${commentBlock(s)}
+    <div class="dgrid">
+      <div class="dmain">
+        <div class="fields">
+          <label class="f wide">Headliner artist<input type="text" data-f="headliner" value="${esc(s.headliner)}" placeholder="Who's headlining"></label>
+          <label class="f wide">Opening artists<textarea data-f="openers" placeholder="One per line" aria-label="Opening artists">${esc(s.openers)}</textarea></label>
+          <label class="f wide">Agent or contact<input type="text" id="f-contact" data-f="contact" value="${esc(s.contact)}" placeholder="Who we're dealing with"></label>
+          <label class="f wide">Booking notes<textarea id="f-notes" data-f="notes" placeholder="Deal terms, ticketing, anything the team should know">${esc(s.notes)}</textarea></label>
+        </div>
+        ${rosBlock(s)}${securityBlock(s)}${hospitalityBlock(s)}${secs}${vendorsBlock(s)}${floorplanBlock(s)}${linkBlock(s)}${filesBlock(s)}${commentBlock(s)}${waitBlock(s,'show')}
+      </div>
+      <div class="dside">
+        <div class="fields">
+          <label class="f">Stage<select id="f-stage" data-f="stage">${STAGES.map(x=>`<option value="${x.id}" ${x.id===stageOf(s.stage).id?'selected':''}>${esc(x.name)}</option>`).join('')}</select></label>
+          <div class="f wide"><span class="sublabel" style="margin-top:0">Rooms (pick any that apply)</span>
+            <div class="roomset">${ROOMS.map(r=>`<label class="roomchk"><input type="checkbox" data-room-pick="${r.id}" ${s.rooms.includes(r.id)?'checked':''}> ${r.id}</label>`).join('')}</div></div>
+          ${s.stage==='hold'?`<label class="f">Hold rank<select id="f-hold" data-f="hold">${[1,2,3].map(n=>`<option value="${n}" ${+s.hold===n?'selected':''}>${HOLDS[n]}</option>`).join('')}</select></label>`:''}
+          <label class="f">Event date<input type="date" id="f-date" data-f="date" value="${esc(s.date)}"></label>
+          <label class="f">Doors<input type="time" id="f-doors" data-f="doors" value="${esc(s.doors)}"></label>
+          <label class="f">Ages allowed<select data-f="ageGroup" aria-label="Ages allowed"><option value="">Not set</option>${AGE_GROUPS.map(a=>`<option ${s.ageGroup===a?'selected':''}>${a}</option>`).join('')}</select></label>
+          ${LEAD_ROLES.map(r=>leadSel(r.id,r.label)).join('')}
+        </div>
+      </div>
+    </div>
     <div class="row"><button type="button" class="btn small" data-act="print-summary">Print / download summary</button></div>
     ${footBlock('event')}`;
 }
@@ -677,18 +792,26 @@ function taskBody(t){
   else if(t.col==='backlog')pri=`<strong>In the backlog</strong><p class="hint">Parked and not scheduled. Move it to Up next when it's time to work on it.</p><div class="row"><button type="button" class="btn small" data-act="pri-next">Move to Up next</button></div>`;
   else pri=`<strong>Done</strong><p class="hint">Finished${t.doneAt?' on '+new Date(t.doneAt).toLocaleDateString('en-US',{month:'short',day:'numeric'}):''}.</p><div class="row"><button type="button" class="btn small" data-act="pri-next">Reopen in Up next</button></div>`;
   return `<input class="title-in" id="f-title" data-f="title" value="${esc(t.title)}" placeholder="What needs doing" aria-label="Task name">
-    <div class="fields">
-      <label class="f">Column<select id="f-col" data-f="col">${TCOLS.map(x=>`<option value="${x.id}" ${x.id===t.col?'selected':''}>${x.name}</option>`).join('')}</select></label>
-      <label class="f">Assigned to<select id="f-assignee" data-f="assignee"><option value="">Unassigned</option>${ppl.map(p=>`<option value="${esc(p.email)}" ${p.email===t.assignee?'selected':''}>${esc(p.name||p.email)}</option>`).join('')}</select></label>
-      <label class="f">Due date<input type="date" id="f-due" data-f="due" value="${esc(t.due)}"></label>
-      <label class="f">Room<select id="f-room" data-f="room"><option value="">Not tied to a room</option>${ROOMS.map(r=>`<option ${r.id===t.room?'selected':''}>${r.id}</option>`).join('')}</select></label>
-      ${ppl.length>1?'':'<p class="hint" style="grid-column:1/-1">Add fabricators and crew under <button type="button" class="btn small" data-act="team">Team</button> to assign tasks to them.</p>'}
-      <label class="f wide">Notes<textarea id="f-notes" data-f="notes" placeholder="Sizes, materials, where it's stored, anything the crew needs">${esc(t.notes)}</textarea></label>
+    <div class="dgrid">
+      <div class="dmain">
+        <div class="fields">
+          <label class="f wide">Notes<textarea id="f-notes" data-f="notes" placeholder="Sizes, materials, where it's stored, anything the crew needs">${esc(t.notes)}</textarea></label>
+        </div>
+        <div class="block">${pri}</div>
+        ${waitBlock(t,'task')}
+        ${collapsible('steps','Steps',t.items.filter(i=>i.d).length+'/'+t.items.length,checklist('__steps',t.items,'Add a step and press Enter'),t)}
+        ${linkBlock(t)}${filesBlock(t)}${commentBlock(t)}
+      </div>
+      <div class="dside">
+        <div class="fields">
+          <label class="f">Column<select id="f-col" data-f="col">${TCOLS.map(x=>`<option value="${x.id}" ${x.id===t.col?'selected':''}>${x.name}</option>`).join('')}</select></label>
+          <label class="f">Assigned to<select id="f-assignee" data-f="assignee"><option value="">Unassigned</option>${ppl.map(p=>`<option value="${esc(p.email)}" ${p.email===t.assignee?'selected':''}>${esc(p.name||p.email)}</option>`).join('')}</select></label>
+          <label class="f">Due date<input type="date" id="f-due" data-f="due" value="${esc(t.due)}"></label>
+          <label class="f">Room<select id="f-room" data-f="room"><option value="">Not tied to a room</option>${ROOMS.map(r=>`<option ${r.id===t.room?'selected':''}>${r.id}</option>`).join('')}</select></label>
+          ${ppl.length>1?'':'<p class="hint">Add fabricators and crew under <button type="button" class="btn small" data-act="team">Team</button> to assign tasks to them.</p>'}
+        </div>
+      </div>
     </div>
-    <div class="block">${pri}</div>
-    ${waitBlock(t)}
-    ${collapsible('steps','Steps',t.items.filter(i=>i.d).length+'/'+t.items.length,checklist('__steps',t.items,'Add a step and press Enter'))}
-    ${linkBlock(t)}${filesBlock(t)}${commentBlock(t)}
     <div class="row"><button type="button" class="btn small" data-act="print-summary">Print / download summary</button></div>
     ${footBlock('task')}`;
 }
@@ -720,11 +843,12 @@ function loginsBlock(){
     <p class="hint">Everyone who can sign in. Only admins see this.${mailOn?'':' Email alerts are off until email is set up on the server.'}</p>
     ${users.map(u=>`<div class="urow"><div class="wtxt"><span><b>${esc(u.name||u.email)}</b>${u.id===me.id?' (you)':''}</span><small>${esc(u.email)}</small></div>
       <select id="ur-${esc(u.id)}" data-urole="${esc(u.id)}" aria-label="Role for ${esc(u.name||u.email)}"><option value="member" ${u.role!=='admin'?'selected':''}>Member</option><option value="admin" ${u.role==='admin'?'selected':''}>Admin</option></select>
-      ${resetFor===u.id?`<input type="text" id="reset-pw" placeholder="New password" aria-label="New password"><button type="button" class="btn small primary" data-act="reset-save" data-uid="${esc(u.id)}">Save</button>`:`<button type="button" class="btn small" data-act="reset-ask" data-uid="${esc(u.id)}">Reset password</button>`}
+      ${resetFor===u.id?`<input type="text" id="reset-pw" placeholder="New password" aria-label="New password"><label class="hint" style="display:flex;align-items:center;gap:4px;white-space:nowrap"><input type="checkbox" id="reset-invite" checked style="width:16px;height:16px"> Email it to them</label><button type="button" class="btn small primary" data-act="reset-save" data-uid="${esc(u.id)}">Save</button>`:`<button type="button" class="btn small" data-act="reset-ask" data-uid="${esc(u.id)}">Reset password</button>`}
       ${u.id===me.id?'':removeFor===u.id?`<button type="button" class="btn small danger" data-act="user-del-yes" data-uid="${esc(u.id)}">Remove login</button>`:`<button type="button" class="x" data-act="user-del" data-uid="${esc(u.id)}" aria-label="Remove ${esc(u.name||u.email)}">&times;</button>`}</div>`).join('')}
     <div class="sublabel">Add a login</div>
     <div class="prow"><input type="text" id="nu-name" placeholder="Name" aria-label="Name"><input type="email" id="nu-email" placeholder="Email" aria-label="Email"><input type="text" class="role" id="nu-pass" placeholder="Temporary password" aria-label="Temporary password"><button type="button" class="btn small primary" data-act="user-add">Add</button></div>
-    <p class="hint">Give them the temporary password. They can change it under Team, Your account.</p>
+    <label class="hint" style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="nu-invite" checked style="width:16px;height:16px"> Email them a welcome message explaining how to sign in and what the board does</label>
+    <p class="hint">If you don't email it, give them the temporary password yourself. They can change it under Team, Your account.</p>
     ${mailOn?'<div class="row"><button type="button" class="btn small" data-act="test-email">Send me a test email</button></div>':''}</div>`;
 }
 function renderDrawer(){
@@ -741,10 +865,18 @@ function renderDrawer(){
     let color,status;
     if(open.k==='show'){let d=0,t=0;SECTIONS.forEach(x=>{const p=prog(c,x.id);d+=p.done;t+=p.total});color=sc(c.stage);status=`Event · ${esc(stageOf(c.stage).name)} · ${d} of ${t} checks done`}
     else{const col=tcol(c.col),n=colTasks(c.col).indexOf(c)+1;color=col.c;status=`Task · ${col.name}${col.ranked?' · #'+n:''}`}
-    head=`<div class="dhead" style="--c:${color}">${pr?`<button type="button" class="btn small" data-act="back" title="Back to ${esc(pr.c.title)}">&larr; Back</button>`:''}<span class="stage-dot"></span><p>${status}</p><button type="button" class="btn small" data-act="close">Close</button></div>`;
+    // The 'main' pseudo-section covers the always-visible top-of-card
+    // fields (booking notes, headliner, etc. - nothing behind a <details>
+    // to auto-expand). Opening the drawer at all already shows them, so
+    // that's this flag's equivalent of collapsible()'s "they opened it."
+    let mainFlagged=false;
+    if(myEmail&&c.mentionFlags[myEmail]&&c.mentionFlags[myEmail].includes('main')){
+      mainFlagged=true;c.mentionFlags[myEmail]=c.mentionFlags[myEmail].filter(x=>x!=='main');save(open.k,open.id);
+    }
+    head=`<div class="dhead" style="--c:${color}">${pr?`<button type="button" class="btn small" data-act="back" title="Back to ${esc(pr.c.title)}">&larr; Back</button>`:''}<span class="stage-dot"></span><p>${status}</p>${mainFlagged?'<span class="mention-flag" title="You were tagged in this card">!</span>':''}<button type="button" class="btn small" data-act="close">Close</button></div>`;
     body=open.k==='show'?eventBody(c):taskBody(c);
   }
-  ov.innerHTML=`<div class="scrim" data-act="close"></div><aside class="drawer" role="dialog" aria-modal="true" aria-label="Card details">${head}<div class="dbody">${body}</div></aside>`;
+  ov.innerHTML=`<div class="scrim" data-act="close"></div><aside class="drawer" role="dialog" aria-modal="true" aria-label="Card details">${head}<div class="dbody">${body}</div><div class="sugg" id="global-mention-sugg" hidden></div></aside>`;
   ov.querySelector('.dbody').scrollTop=st;
   if(keep){const el=document.getElementById(keep);if(el)el.focus()}
   // Persists a drag-resize of the poster image (native CSS resize handle,
@@ -767,21 +899,59 @@ function openCard(k,id,push){if(push&&open&&open.k!=='team')back.push(open);else
 function closeDrawer(){open=null;back=[];renderDrawer()}
 
 /* ---------- mention + link pickers ---------- */
-function updateSugg(){
-  const inp=$('#wait-in'),box=$('#wait-sugg');if(!inp||!box)return;
-  const m=inp.value.match(/^@?(\S*)$/);
-  if(!m||document.activeElement!==inp||(!inp.value.startsWith('@')&&!inp.value)){box.hidden=true;return}
-  const q=m[1].toLowerCase();
-  const list=knownPeople().filter(p=>!q||p.email.includes(q)||(p.name||'').toLowerCase().includes(q)).slice(0,6);
-  box.innerHTML=list.map(p=>`<button type="button" data-act="pick-person" data-email="${esc(p.email)}"><span>${esc(p.name||p.email)}</span>${p.name?`<small>${esc(p.email)}</small>`:''}</button>`).join('')||`<div class="none">Keep typing the full email address, then a space and what you need.</div>`;
+// One shared popup (appended once, in the HTML shell - see #overlay's
+// markup) serves every mentionable text field in the drawer, positioned
+// by JS under whichever field is focused, rather than giving each field
+// its own dedicated suggestion box. Reuses the existing .sugg styling and
+// the mousedown-preventDefault safeguard below (already in place for
+// #wait-sugg/#link-res) that stops clicking a suggestion from blurring
+// the field before the click registers.
+let mentionCtx=null;
+function findMentionToken(el){
+  if(!el||!(el.tagName==='TEXTAREA'||(el.tagName==='INPUT'&&el.type==='text')))return null;
+  if(el.id==='link-in')return null; // has its own, different-purpose autocomplete
+  const pos=el.selectionStart;if(pos==null)return null;
+  const m=el.value.slice(0,pos).match(/@([A-Za-z][A-Za-z'-]*)$/);
+  if(!m)return null;
+  return {el,start:pos-m[1].length-1,end:pos,query:m[1]};
+}
+function mentionCandidates(query){
+  const q=query.toLowerCase();
+  return people().filter(p=>p.name&&p.name.trim().split(/\s+/)[0].toLowerCase().startsWith(q)).slice(0,6);
+}
+function updateMentionSugg(){
+  const box=$('#global-mention-sugg');if(!box)return;
+  const ctx=findMentionToken(document.activeElement);
+  mentionCtx=ctx;
+  if(!ctx){box.hidden=true;return}
+  const list=mentionCandidates(ctx.query);
+  box.innerHTML=list.map(p=>`<button type="button" data-act="pick-mention" data-email="${esc(p.email)}"><span>${esc(p.name)}</span></button>`).join('')||'<div class="none">No matching teammate. Add them under Team.</div>';
+  const r=ctx.el.getBoundingClientRect();
+  box.style.left=Math.round(r.left)+'px';box.style.top=Math.round(r.bottom+4)+'px';box.style.width=Math.max(160,Math.min(260,r.width))+'px';
   box.hidden=false;
 }
+function pickMention(email){
+  if(!mentionCtx)return;
+  const p=people().find(x=>x.email===email);if(!p)return;
+  const {el,start,end}=mentionCtx;
+  const firstName=p.name.trim().split(/\s+/)[0];
+  const insert='@'+firstName+' ';
+  el.value=el.value.slice(0,start)+insert+el.value.slice(end);
+  const pos=start+insert.length;el.setSelectionRange(pos,pos);
+  el.dispatchEvent(new Event('input',{bubbles:true}));
+  $('#global-mention-sugg').hidden=true;mentionCtx=null;el.focus();
+}
+// Assigning someone (still a separate, structured list per card - see
+// waitBlock()) now uses the same @FirstName autocomplete as every other
+// field, replacing the old "@full.email@domain.com" box this used to be.
 function addWait(){
   const inp=$('#wait-in'),c=cur();if(!inp||!c)return;
-  const m=inp.value.trim().match(/^@?([^\s@]+@[^\s@]+\.[^\s@]+)\s*(.*)$/);
-  if(!m){toast('Start with an email address, like @alex@yourvenue.com, then what you need.');return}
-  c.waiting.push({id:'w'+Date.now().toString(36),email:m[1].toLowerCase(),what:m[2]||'Needs your input',done:false,at:Date.now()});
-  save(open.k,open.id);renderMain();renderDrawer();const n=$('#wait-in');if(n){n.value='';n.focus();updateSugg()}
+  const v=inp.value.trim();
+  const m=v.match(/^@([A-Za-z][A-Za-z'-]*)\s*(.*)$/);
+  const p=m&&resolveMentionName(m[1]);
+  if(!p){toast('Start by typing @ and picking a name from the list.');return}
+  c.waiting.push({id:'w'+Date.now().toString(36),email:p.email,what:m[2]||'Needs your input',done:false,at:Date.now()});
+  save(open.k,open.id);renderMain();renderDrawer();const n=$('#wait-in');if(n){n.value='';n.focus()}
 }
 async function sendFeedback(){
   const inp=$('#fb-message');if(!inp)return;
@@ -798,6 +968,7 @@ function addComment(){
   const inp=$('#comment-in'),c=cur();if(!inp||!c)return;
   const v=inp.value.trim();if(!v)return;
   c.comments.push({id:'cm'+Date.now().toString(36)+Math.random().toString(36).slice(2,5),author:myEmail||(me&&me.email)||'',name:(me&&me.name)||'',text:v,at:Date.now()});
+  registerMentions(c,'comments','',v);
   save(open.k,open.id);renderDrawer();const n=$('#comment-in');if(n)n.focus()
 }
 function linkCandidates(q){
@@ -842,8 +1013,16 @@ async function clearExamples(){
 /* ---------- events ---------- */
 document.addEventListener('keydown',e=>{
   const t=e.target;
+  // An in-progress @mention takes priority over whatever Enter/Escape
+  // would otherwise do in this field (posting a comment, adding a wait
+  // entry, etc.) - matches picking a suggestion, not the field's own
+  // "I'm done typing" action.
+  if(mentionCtx&&mentionCtx.el===t){
+    if(e.key==='Enter'){e.preventDefault();const list=mentionCandidates(mentionCtx.query);if(list[0])pickMention(list[0].email);return}
+    if(e.key==='Escape'){$('#global-mention-sugg').hidden=true;mentionCtx=null;e.stopPropagation();return}
+  }
   if(t.id==='rename-in'){if(e.key==='Enter')commitRename();else if(e.key==='Escape'){menuFor=null;menuMode=null;renderMain()}return}
-  if(t.id==='wait-in'){if(e.key==='Enter'){e.preventDefault();addWait()}else if(e.key==='Escape'){$('#wait-sugg').hidden=true;e.stopPropagation()}return}
+  if(t.id==='wait-in'){if(e.key==='Enter'){e.preventDefault();addWait()}return}
   if(t.id==='link-in'){if(e.key==='Enter'){const r=linkCandidates(t.value)[0];if(r){addLink(open.id,r.id);renderMain();renderDrawer()}}else if(e.key==='Escape')$('#link-res').hidden=true;return}
   if(t.id==='comment-in'&&e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();addComment();return}
   if(t.id==='add-ros'&&e.key==='Enter'){e.preventDefault();const c=cur(),v=t.value.trim();if(c&&v){c.runOfShow.push({label:v,value:''});save(open.k,open.id);renderDrawer();const a=$('#add-ros');if(a)a.focus()}return}
@@ -865,6 +1044,7 @@ function addPerson(){
 document.addEventListener('mousedown',e=>{if(e.target.closest('.sugg'))e.preventDefault()});
 document.addEventListener('click',async e=>{
   const act=e.target.closest('[data-act]');const a=act&&act.dataset.act;const c=cur();
+  if(a==='pick-mention')return pickMention(act.dataset.email);
   const vb=e.target.closest('[data-view]');if(vb){view=vb.dataset.view;menuFor=null;lsSet('eb-view',view);return renderMain()}
   const rb=e.target.closest('[data-room]');if(rb){roomFilter=rb.dataset.room;return renderMain()}
   const pb=e.target.closest('[data-person]');if(pb){personFilter=pb.dataset.person;return renderMain()}
@@ -904,7 +1084,6 @@ document.addEventListener('click',async e=>{
     if(a==='del-wait'){c.waiting.splice(+act.dataset.i,1);return redraw()}
     if(a==='add-comment')return addComment();
     if(a==='del-comment'){const x=c.comments[+act.dataset.i];if(x&&x.author!==myEmail)return;c.comments.splice(+act.dataset.i,1);return redraw()}
-    if(a==='pick-person'){const i=$('#wait-in');i.value='@'+act.dataset.email+' ';i.focus();$('#wait-sugg').hidden=true;return}
     if(a==='link-add'){addLink(open.id,act.dataset.go);renderMain();renderDrawer();const i=$('#link-in');if(i){i.value='';i.blur()}return}
     if(a==='unlink'){removeLink(open.id,act.dataset.go);renderMain();return renderDrawer()}
     if(a==='go'){const r=find(act.dataset.go);if(r)openCard(r.k,r.id,true);const b=$('#overlay .dbody');if(b)b.scrollTop=0;return}
@@ -926,11 +1105,12 @@ document.addEventListener('click',async e=>{
 });
 $('#new-card').onclick=()=>newCard(view==='tasks'?'task':'show','');
 document.addEventListener('toggle',e=>{const d=e.target;if(d.dataset&&d.dataset.secid){d.open?openSecs.add(d.dataset.secid):openSecs.delete(d.dataset.secid)}},true);
-$('#overlay').addEventListener('focusin',e=>{if(e.target.id==='wait-in')updateSugg();if(e.target.id==='link-in')updateLinkRes()});
-$('#overlay').addEventListener('focusout',e=>{if(e.target.id==='wait-in'){const b=$('#wait-sugg');if(b)b.hidden=true}if(e.target.id==='link-in'){const b=$('#link-res');if(b)b.hidden=true}});
+$('#overlay').addEventListener('focusin',e=>{if(e.target.id==='link-in')updateLinkRes()});
+$('#overlay').addEventListener('focusout',e=>{const b=$('#global-mention-sugg');if(b)b.hidden=true;mentionCtx=null;if(e.target.id==='link-in'){const r=$('#link-res');if(r)r.hidden=true}});
 $('#overlay').addEventListener('input',e=>{
   const t=e.target;
-  if(t.id==='wait-in')return updateSugg();
+  updateMentionSugg();
+  if(t.id==='wait-in')return;
   if(t.id==='link-in')return updateLinkRes();
   if(t.id==='acct-name'){clearTimeout(nameTimer);const v=t.value;nameTimer=setTimeout(()=>API.req('PATCH','/api/me',{name:v}).then(r=>{me=Object.assign(me,r.user)}).catch(e=>toast(e.message)),700);return}
   if(t.id==='me-in'){myEmail=t.value.trim().toLowerCase();lsSet('eb-me',myEmail);if(!myEmail)waitMine=false;return renderMain()}
@@ -938,17 +1118,28 @@ $('#overlay').addEventListener('input',e=>{
   if(t.id&&t.id.startsWith('np-'))return;
   const c=cur();if(!c)return;
   if(t.type==='checkbox'||t.type==='file'||t.id==='up-tag'||t.dataset.add!==undefined)return;
-  if(t.dataset.f){const f=t.dataset.f;if(f==='col'){if(c.col==='done'&&t.value!=='done')c.doneAt=0;placeTask(c,t.value,t.value==='backlog'?0:colTasks(t.value,c.id).length)}else c[f]=f==='hold'?+t.value:t.value}
-  else if(t.dataset.k==='notes')c.sections[t.dataset.sec].notes=t.value;
+  // sectionId, when set, marks this as a "mentionable" free-text field:
+  // registerMentions() below flags any newly-typed @FirstName for that
+  // section (collapsible()'s red badge + auto-expand), 'main' meaning
+  // the always-visible top-of-card fields rather than a collapsible
+  // section. Left null for fields where mentioning someone doesn't make
+  // sense (selects, dates, checklist item text, vendor/outside-contact
+  // info) - a deliberate scope decision, not an oversight.
+  let sectionId=null,oldVal=null;
+  if(t.dataset.f){const f=t.dataset.f;
+    if(['notes','headliner','openers','contact'].includes(f)){sectionId='main';oldVal=c[f]}
+    if(f==='col'){if(c.col==='done'&&t.value!=='done')c.doneAt=0;placeTask(c,t.value,t.value==='backlog'?0:colTasks(t.value,c.id).length)}else c[f]=f==='hold'?+t.value:t.value}
+  else if(t.dataset.k==='notes'){sectionId=t.dataset.sec;oldVal=c.sections[t.dataset.sec].notes;c.sections[t.dataset.sec].notes=t.value}
   else if(t.dataset.i!==undefined&&t.dataset.sec)listOf(c,t.dataset.sec)[+t.dataset.i].t=t.value;
-  else if(t.dataset.ros!==undefined)c.runOfShow[+t.dataset.ros][t.dataset.rosf]=t.value;
-  else if(t.dataset.sf!==undefined)c.security[t.dataset.sf]=t.value;
-  else if(t.dataset.hf!==undefined)c.hospitality[t.dataset.hf]=t.value;
-  else if(t.dataset.dept!==undefined&&t.dataset.deptf)c.sections[t.dataset.dept][t.dataset.deptf]=t.value;
+  else if(t.dataset.ros!==undefined){if(t.dataset.rosf==='value'){sectionId='ros';oldVal=c.runOfShow[+t.dataset.ros].value}c.runOfShow[+t.dataset.ros][t.dataset.rosf]=t.value}
+  else if(t.dataset.sf!==undefined){sectionId='security';oldVal=c.security[t.dataset.sf];c.security[t.dataset.sf]=t.value}
+  else if(t.dataset.hf!==undefined){sectionId='hospitality';oldVal=c.hospitality[t.dataset.hf];c.hospitality[t.dataset.hf]=t.value}
+  else if(t.dataset.dept!==undefined&&t.dataset.deptf){if(['rental','riderDetails','contacts'].includes(t.dataset.deptf)){sectionId=t.dataset.dept;oldVal=c.sections[t.dataset.dept][t.dataset.deptf]}c.sections[t.dataset.dept][t.dataset.deptf]=t.value}
   else if(t.dataset.lead!==undefined)c.leads[t.dataset.lead]=t.value;
   else if(t.dataset.leadout!==undefined&&t.dataset.leadoutf)c.leadsOutside[t.dataset.leadout][t.dataset.leadoutf]=t.value;
   else if(t.dataset.vendor!==undefined&&t.dataset.vf)c.vendors[+t.dataset.vendor][t.dataset.vf]=t.value;
   else return;
+  if(sectionId)registerMentions(c,sectionId,oldVal,t.value);
   save(open.k,open.id);renderMain();
   if(t.tagName==='SELECT'||t.type==='date')renderDrawer();
 });
@@ -996,14 +1187,15 @@ async function uploadPoster(file){
 }
 async function adminAct(a,uid){
   const val=id=>{const el=document.getElementById(id);return el?el.value:''};
+  const checked=id=>{const el=document.getElementById(id);return !!(el&&el.checked)};
   try{
     if(a==='sign-out'){await API.req('POST','/api/logout');location.hash='';return location.reload()}
     if(a==='pw-change'){await API.req('POST','/api/password',{current:val('pw-cur'),next:val('pw-new')});toast('Password changed.');$('#pw-cur').value='';$('#pw-new').value='';return}
     if(a==='reset-ask'){resetFor=uid;removeFor=null;renderDrawer();const i=$('#reset-pw');if(i)i.focus();return}
-    if(a==='reset-save'){const r=await API.req('PATCH','/api/users/'+encodeURIComponent(uid),{password:val('reset-pw')});users=r.users;resetFor=null;renderDrawer();return toast('Password reset. Give them the new one.')}
+    if(a==='reset-save'){const invited=checked('reset-invite');const r=await API.req('PATCH','/api/users/'+encodeURIComponent(uid),{password:val('reset-pw'),sendInvite:invited});users=r.users;resetFor=null;renderDrawer();return toast(invited?'Password reset and emailed to them.':'Password reset. Give them the new one.')}
     if(a==='user-del'){removeFor=uid;resetFor=null;return renderDrawer()}
     if(a==='user-del-yes'){const r=await API.req('DELETE','/api/users/'+encodeURIComponent(uid));users=r.users;removeFor=null;renderMain();return renderDrawer()}
-    if(a==='user-add'){const r=await API.req('POST','/api/users',{name:val('nu-name'),email:val('nu-email'),password:val('nu-pass'),role:'member'});users=r.users;renderMain();renderDrawer();const f=$('#nu-name');if(f)f.focus();return toast('Login added. Send them the board link, their email and the temporary password.')}
+    if(a==='user-add'){const invited=checked('nu-invite');const r=await API.req('POST','/api/users',{name:val('nu-name'),email:val('nu-email'),password:val('nu-pass'),role:'member',sendInvite:invited});users=r.users;renderMain();renderDrawer();const f=$('#nu-name');if(f)f.focus();return toast(invited?'Login added and welcome email sent.':'Login added. Send them the board link, their email and the temporary password.')}
     if(a==='test-email'){const r=await API.req('POST','/api/test-email');return toast('Test email sent to '+r.to+'.')}
   }catch(e){toast(e.message)}
 }

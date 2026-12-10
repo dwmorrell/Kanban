@@ -294,7 +294,7 @@ $router->add('POST', '/api/password', function (array $params, ?array $user): vo
 
 /* ---------- admin: logins ---------- */
 
-$router->add('POST', '/api/users', function (): void {
+$router->add('POST', '/api/users', function (array $params, ?array $actor): void {
     $b = read_json_body();
     $email = clean_email($b['email'] ?? '');
     if (!valid_email($email)) {
@@ -306,7 +306,19 @@ $router->add('POST', '/api/users', function (): void {
     check_new_password($b['password'] ?? null);
     $role = ($b['role'] ?? null) === 'admin' ? 'admin' : 'member';
     $name = trim((string) ($b['name'] ?? ''));
-    Q::addUser(new_id(), $email, $name !== '' ? substr($name, 0, 80) : $email, $role, hash_password((string) $b['password']), now_ms());
+    $name = $name !== '' ? substr($name, 0, 80) : $email;
+    $password = (string) $b['password'];
+    Q::addUser(new_id(), $email, $name, $role, hash_password($password), now_ms());
+    // $password only exists in plaintext for the duration of this request
+    // (it's hashed immediately above and never recoverable after) - this
+    // is the only place a welcome email naming it can ever be sent from.
+    if (!empty($b['sendInvite'])) {
+        try {
+            send_account_email($email, $name, $password, (($actor['name'] ?? '') !== '' ? $actor['name'] : $actor['email']), true);
+        } catch (Throwable $e) {
+            error_log('Welcome email failed: ' . $e->getMessage());
+        }
+    }
     // No broadcast needed here either — see the /api/me handler's comment above.
     send_json(200, ['users' => user_payload()]);
 }, 'admin');
@@ -330,9 +342,19 @@ $router->add('PATCH', '/api/users/:id', function (array $params, ?array $me): vo
     }
     if (array_key_exists('password', $b)) {
         check_new_password($b['password']);
-        Q::setUserPass(hash_password((string) $b['password']), $params['id']);
+        $newPassword = (string) $b['password'];
+        Q::setUserPass(hash_password($newPassword), $params['id']);
         if ($params['id'] !== $me['id']) {
             Q::delUserSessions($params['id']);
+        }
+        // Same plaintext-only-exists-this-request constraint as the
+        // welcome email above - see send_account_email()'s docblock.
+        if (!empty($b['sendInvite'])) {
+            try {
+                send_account_email($target['email'], $target['name'], $newPassword, (($me['name'] ?? '') !== '' ? $me['name'] : $me['email']), false);
+            } catch (Throwable $e) {
+                error_log('Password reset email failed: ' . $e->getMessage());
+            }
         }
     }
     // No broadcast needed here either — see the /api/me handler's comment above.

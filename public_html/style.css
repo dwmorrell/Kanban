@@ -130,7 +130,11 @@ button,input,select,textarea{font:inherit;color:inherit}
 
 /* Drawer */
 .scrim{position:fixed;inset:0;background:rgba(10,8,20,.45);z-index:20}
-.drawer{position:fixed;top:0;right:0;bottom:0;width:min(580px,100%);background:var(--bg);z-index:21;display:flex;flex-direction:column;box-shadow:-8px 0 30px rgba(0,0,0,.25);
+/* Scales with viewport (roughly 50-75% on typical desktop widths) rather
+   than a fixed px width, per request - clamped so it never drops below a
+   usable minimum on a narrow laptop or exceeds a sane max on an ultrawide,
+   and the outer min(...,100%) keeps it from overflowing a phone screen. */
+.drawer{position:fixed;top:0;right:0;bottom:0;width:min(100%,clamp(640px,70vw,1400px));background:var(--bg);z-index:21;display:flex;flex-direction:column;box-shadow:-8px 0 30px rgba(0,0,0,.25);
   padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);padding-right:env(safe-area-inset-right,0px)}
 .dhead{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line);background:var(--surface)}
 .dhead .stage-dot{width:10px;height:10px;border-radius:3px;background:var(--c);flex:none}
@@ -143,6 +147,17 @@ button,input,select,textarea{font:inherit;color:inherit}
 .posterbar{position:absolute;top:8px;right:8px;display:flex;gap:6px}
 .posterbar .btn{background:rgba(255,255,255,.9)}
 .posteradd{display:flex}
+/* JIRA-style split: a wider main column on the left (title, free-text
+   content, every collapsible block, comments) and a narrower sidebar on
+   the right (stage/room/date/age metadata and the crew-role assignment
+   dropdowns) - only kicks in once the drawer is wide enough to actually
+   fit two columns usefully; narrower drawers (phones, or a browser window
+   too small to honor the clamp above) just stack both in document order. */
+.dgrid{display:grid;grid-template-columns:1fr;gap:20px}
+@media (min-width:760px){.dgrid{grid-template-columns:1fr 280px}}
+.dmain{display:flex;flex-direction:column;gap:14px;min-width:0}
+.dside{display:flex;flex-direction:column;gap:10px;min-width:0}
+.dside .fields{grid-template-columns:1fr}
 .fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
 label.f{display:flex;flex-direction:column;gap:4px;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);min-width:0}
 label.f.wide{grid-column:1/-1}
@@ -158,6 +173,10 @@ textarea{resize:vertical;min-height:64px}
 .sec summary .abbr{font-family:var(--mono);font-size:11px;letter-spacing:.05em;color:var(--muted);width:38px}
 .sec summary strong{font-family:var(--display);font-weight:700;font-size:15px;margin-right:auto}
 .sec summary .count{font-family:var(--mono);font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+/* Only ever rendered for the person who was actually @mentioned (see
+   collapsible()'s JS) - never a shared/persistent UI element, so no
+   dismiss control: it clears itself the moment this section is shown. */
+.mention-flag{display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;background:var(--danger);color:#fff;font-size:12px;font-weight:800;line-height:1;flex:none}
 .sec.full summary .count{color:var(--ok)}
 .sec summary::after{content:"+";font-family:var(--mono);color:var(--muted);width:10px;text-align:center}
 .sec[open] summary::after{content:"\2212"}
@@ -202,6 +221,12 @@ textarea{resize:vertical;min-height:64px}
 .sugg button:hover,.sugg button:focus{background:var(--sunk)}
 .sugg small,.sugg .none{color:var(--muted);font-size:12px}
 .sugg .none{padding:6px 8px}
+/* The one shared @mention popup (#global-mention-sugg) isn't nested
+   inside a .mention wrapper like #wait-sugg/#link-res were - it can
+   attach to any text field anywhere in the drawer, so its position is
+   computed in JS (left/top/width set inline) against the viewport
+   rather than relative to a parent. */
+#global-mention-sugg{position:fixed;left:auto;right:auto;top:auto}
 .lrow{display:flex;align-items:center;gap:4px}
 .lnk{flex:1;min-width:0;display:grid;grid-template-columns:auto 1fr;gap:0 8px;align-items:baseline;text-align:left;border:1px solid var(--line);border-left:3px solid var(--c);background:var(--bg);border-radius:6px;padding:6px 8px;cursor:pointer}
 .lnk:hover{border-color:var(--muted)}

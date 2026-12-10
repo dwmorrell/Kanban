@@ -173,6 +173,10 @@ textarea{resize:vertical;min-height:64px}
 .sec summary .abbr{font-family:var(--mono);font-size:11px;letter-spacing:.05em;color:var(--muted);width:38px}
 .sec summary strong{font-family:var(--display);font-weight:700;font-size:15px;margin-right:auto}
 .sec summary .count{font-family:var(--mono);font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+/* Only ever rendered for the person who was actually @mentioned (see
+   collapsible()'s JS) - never a shared/persistent UI element, so no
+   dismiss control: it clears itself the moment this section is shown. */
+.mention-flag{display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;background:var(--danger);color:#fff;font-size:12px;font-weight:800;line-height:1;flex:none}
 .sec.full summary .count{color:var(--ok)}
 .sec summary::after{content:"+";font-family:var(--mono);color:var(--muted);width:10px;text-align:center}
 .sec[open] summary::after{content:"\2212"}
@@ -217,6 +221,12 @@ textarea{resize:vertical;min-height:64px}
 .sugg button:hover,.sugg button:focus{background:var(--sunk)}
 .sugg small,.sugg .none{color:var(--muted);font-size:12px}
 .sugg .none{padding:6px 8px}
+/* The one shared @mention popup (#global-mention-sugg) isn't nested
+   inside a .mention wrapper like #wait-sugg/#link-res were - it can
+   attach to any text field anywhere in the drawer, so its position is
+   computed in JS (left/top/width set inline) against the viewport
+   rather than relative to a parent. */
+#global-mention-sugg{position:fixed;left:auto;right:auto;top:auto}
 .lrow{display:flex;align-items:center;gap:4px}
 .lnk{flex:1;min-width:0;display:grid;grid-template-columns:auto 1fr;gap:0 8px;align-items:baseline;text-align:left;border:1px solid var(--line);border-left:3px solid var(--c);background:var(--bg);border-radius:6px;padding:6px 8px;cursor:pointer}
 .lnk:hover{border-color:var(--muted)}

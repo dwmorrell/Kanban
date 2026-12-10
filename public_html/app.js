@@ -843,11 +843,12 @@ function loginsBlock(){
     <p class="hint">Everyone who can sign in. Only admins see this.${mailOn?'':' Email alerts are off until email is set up on the server.'}</p>
     ${users.map(u=>`<div class="urow"><div class="wtxt"><span><b>${esc(u.name||u.email)}</b>${u.id===me.id?' (you)':''}</span><small>${esc(u.email)}</small></div>
       <select id="ur-${esc(u.id)}" data-urole="${esc(u.id)}" aria-label="Role for ${esc(u.name||u.email)}"><option value="member" ${u.role!=='admin'?'selected':''}>Member</option><option value="admin" ${u.role==='admin'?'selected':''}>Admin</option></select>
-      ${resetFor===u.id?`<input type="text" id="reset-pw" placeholder="New password" aria-label="New password"><button type="button" class="btn small primary" data-act="reset-save" data-uid="${esc(u.id)}">Save</button>`:`<button type="button" class="btn small" data-act="reset-ask" data-uid="${esc(u.id)}">Reset password</button>`}
+      ${resetFor===u.id?`<input type="text" id="reset-pw" placeholder="New password" aria-label="New password"><label class="hint" style="display:flex;align-items:center;gap:4px;white-space:nowrap"><input type="checkbox" id="reset-invite" checked style="width:16px;height:16px"> Email it to them</label><button type="button" class="btn small primary" data-act="reset-save" data-uid="${esc(u.id)}">Save</button>`:`<button type="button" class="btn small" data-act="reset-ask" data-uid="${esc(u.id)}">Reset password</button>`}
       ${u.id===me.id?'':removeFor===u.id?`<button type="button" class="btn small danger" data-act="user-del-yes" data-uid="${esc(u.id)}">Remove login</button>`:`<button type="button" class="x" data-act="user-del" data-uid="${esc(u.id)}" aria-label="Remove ${esc(u.name||u.email)}">&times;</button>`}</div>`).join('')}
     <div class="sublabel">Add a login</div>
     <div class="prow"><input type="text" id="nu-name" placeholder="Name" aria-label="Name"><input type="email" id="nu-email" placeholder="Email" aria-label="Email"><input type="text" class="role" id="nu-pass" placeholder="Temporary password" aria-label="Temporary password"><button type="button" class="btn small primary" data-act="user-add">Add</button></div>
-    <p class="hint">Give them the temporary password. They can change it under Team, Your account.</p>
+    <label class="hint" style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="nu-invite" checked style="width:16px;height:16px"> Email them a welcome message explaining how to sign in and what the board does</label>
+    <p class="hint">If you don't email it, give them the temporary password yourself. They can change it under Team, Your account.</p>
     ${mailOn?'<div class="row"><button type="button" class="btn small" data-act="test-email">Send me a test email</button></div>':''}</div>`;
 }
 function renderDrawer(){
@@ -1186,14 +1187,15 @@ async function uploadPoster(file){
 }
 async function adminAct(a,uid){
   const val=id=>{const el=document.getElementById(id);return el?el.value:''};
+  const checked=id=>{const el=document.getElementById(id);return !!(el&&el.checked)};
   try{
     if(a==='sign-out'){await API.req('POST','/api/logout');location.hash='';return location.reload()}
     if(a==='pw-change'){await API.req('POST','/api/password',{current:val('pw-cur'),next:val('pw-new')});toast('Password changed.');$('#pw-cur').value='';$('#pw-new').value='';return}
     if(a==='reset-ask'){resetFor=uid;removeFor=null;renderDrawer();const i=$('#reset-pw');if(i)i.focus();return}
-    if(a==='reset-save'){const r=await API.req('PATCH','/api/users/'+encodeURIComponent(uid),{password:val('reset-pw')});users=r.users;resetFor=null;renderDrawer();return toast('Password reset. Give them the new one.')}
+    if(a==='reset-save'){const invited=checked('reset-invite');const r=await API.req('PATCH','/api/users/'+encodeURIComponent(uid),{password:val('reset-pw'),sendInvite:invited});users=r.users;resetFor=null;renderDrawer();return toast(invited?'Password reset and emailed to them.':'Password reset. Give them the new one.')}
     if(a==='user-del'){removeFor=uid;resetFor=null;return renderDrawer()}
     if(a==='user-del-yes'){const r=await API.req('DELETE','/api/users/'+encodeURIComponent(uid));users=r.users;removeFor=null;renderMain();return renderDrawer()}
-    if(a==='user-add'){const r=await API.req('POST','/api/users',{name:val('nu-name'),email:val('nu-email'),password:val('nu-pass'),role:'member'});users=r.users;renderMain();renderDrawer();const f=$('#nu-name');if(f)f.focus();return toast('Login added. Send them the board link, their email and the temporary password.')}
+    if(a==='user-add'){const invited=checked('nu-invite');const r=await API.req('POST','/api/users',{name:val('nu-name'),email:val('nu-email'),password:val('nu-pass'),role:'member',sendInvite:invited});users=r.users;renderMain();renderDrawer();const f=$('#nu-name');if(f)f.focus();return toast(invited?'Login added and welcome email sent.':'Login added. Send them the board link, their email and the temporary password.')}
     if(a==='test-email'){const r=await API.req('POST','/api/test-email');return toast('Test email sent to '+r.to+'.')}
   }catch(e){toast(e.message)}
 }

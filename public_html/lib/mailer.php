@@ -39,6 +39,45 @@ function send_mail_unconditional(string $to, string $subject, string $text): boo
     return true;
 }
 
+/**
+ * Welcome/reset email an admin sends from Team -> Logins, right after
+ * creating a login or resetting its password - the only moment the
+ * plaintext password exists anywhere (it's hashed immediately on write
+ * and never recoverable after), so this has to be called from that same
+ * request, not looked up later. Unconditional like send_mail_unconditional()
+ * (not gated on MAIL_ENABLED) for the same reason the feedback link is:
+ * it's one explicit, admin-triggered action with a clear destination, not
+ * the ambient per-user notification system that flag controls.
+ *
+ * @throws RuntimeException if mail() itself reports failure (see
+ *     send_mail_unconditional()) - callers should catch this the same way
+ *     they already do for every other send_mail*() call in this file.
+ */
+function send_account_email(string $to, string $name, string $password, string $actorName, bool $isNew): void
+{
+    $who = $name !== '' ? $name : $to;
+    $link = (defined('BASE_URL') && BASE_URL !== '') ? rtrim(BASE_URL, '/') . '/' : '(ask ' . $actorName . ' for the board address)';
+    $subject = $isNew ? 'Welcome to the Event Board' : 'Your Event Board password was reset';
+    $intro = $isNew
+        ? "$actorName has added you to the Event Board - a shared Kanban-style board the team uses to track every show from first inquiry through load-out, plus the crew's own fabrication and maintenance tasks."
+        : "$actorName reset your Event Board password.";
+    $text = "Hi $who,\n\n$intro\n\n"
+        . "To sign in:\n"
+        . "1. Go to $link\n"
+        . "2. Sign in with:\n"
+        . "   Email: $to\n"
+        . "   " . ($isNew ? 'Temporary password' : 'New password') . ": $password\n"
+        . "3. Change your password under Team -> Your account once you're in.\n\n"
+        . "What's on the board:\n"
+        . "- Events: drag cards through booking stages (Inquiry, Hold, Offer out, Confirmed, Advancing, Show ready, Settled). Each card tracks run of show, security & EMS, hospitality, and checklists for lighting/audio/staging/deco.\n"
+        . "- Tasks: a separate board (Backlog, Up next, In progress, Done) for fabrication and other work not tied to one event - assign it to crew and set a priority order.\n"
+        . "- Calendar: a month view of every event and task due date.\n"
+        . "- Tag anyone on the team with @ and their first name in a note or comment to get their attention - they'll get an email like this one, and see a flag on the card until they open it.\n"
+        . "- Comments: leave updates or call-outs on a card for the whole team to see.\n\n"
+        . "Questions? Ask $actorName.";
+    send_mail_unconditional($to, $subject, $text);
+}
+
 /** Gated on MAIL_ENABLED — the general @ mention/assignment alert path. */
 function send_mail(string $to, string $subject, string $text): bool
 {
